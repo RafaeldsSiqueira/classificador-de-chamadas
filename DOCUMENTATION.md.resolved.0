@@ -1,0 +1,51 @@
+# Documentação do Classificador de Chamadas
+
+Este projeto implementa um sistema híbrido para classificação de chamadas telefônicas, combinando Processamento de Sinal (DSP) e Inteligência Artificial (Whisper).
+
+## 🧠 Lógica do Sistema
+
+O classificador funciona como um "funil" de decisão em 3 etapas:
+
+1.  **Detecção de Silêncio (Muda)**
+    *   **Técnica:** Analisa a energia RMS (Root Mean Square) do áudio.
+    *   **Lógica:** Se a energia média for muito baixa (abaixo de um limiar), classifica como `MUDA`. Isso economiza processamento evitando o uso de IA em áudios vazios.
+
+2.  **Detecção de Tons (Beep/Fax/Ocupado)**
+    *   **Técnica:** Transformada Rápida de Fourier (FFT).
+    *   **Lógica:** Identifica se há picos de frequência dominantes e constantes (ex: 425Hz, 1000Hz). Se houver um tom puro forte sem harmônicos de voz, classifica como `BEEP`.
+
+3.  **Transcrição e Análise Semântica (IA)**
+    *   **Técnica:** `faster-whisper` (OpenAI Whisper otimizado).
+    *   **Lógica:** Se passar pelas etapas anteriores, o áudio contém provável voz. O sistema transcreve o áudio para texto e aplica regras:
+        *   **Caixa Postal/URA:** Busca por palavras-chave como "deixe seu recado", "após o sinal", "não pode atender".
+        *   **Robocall (Alô Gravado):** Analisa o padrão da fala (ex: texto longo sem pausas interativas logo no início).
+        *   **Humano:** Se não cair nas regras acima, classifica como atendimento humano.
+
+## 🛠️ Instalação
+
+1.  Instale as dependências:
+    ```bash
+    pip install -r requirements.txt
+    ```
+    *Nota: Você precisará do `ffmpeg` instalado no sistema para o `librosa` e `whisper` funcionarem corretamente.*
+
+## 🚀 Como Usar
+
+Execute o script apontando para um arquivo de áudio:
+
+```bash
+python classifier.py caminho/do/audio.wav
+```
+
+### Exemplo de Saída
+
+```text
+Analyzing: audio_teste.wav
+Loading Whisper model: small...
+RESULT: CAIXA POSTAL / URA (Trigger found)
+```
+
+## 📂 Estrutura de Arquivos
+
+*   [classifier.py](file:///home/rafael/.gemini/antigravity/brain/6df03121-ec1d-4264-86c2-a92e54883b31/classifier.py): Código fonte principal.
+*   [requirements.txt](file:///home/rafael/.gemini/antigravity/brain/6df03121-ec1d-4264-86c2-a92e54883b31/requirements.txt): Lista de bibliotecas Python necessárias.
