@@ -3,3 +3,6 @@ venv/
 __pycache__/
 *.csv
 amostras/
+relatorios/
+gravações tratadas para comparativo/
+Audio de atendimento de padrão conhecido/
