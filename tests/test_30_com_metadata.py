@@ -99,9 +99,8 @@ def test_30_gravacoes():
         # Gera relatório Excel
         try:
             from generate_report import generate_report
-            excel_file = csv_file.replace('.csv', '.xlsx')
-            generate_report(csv_file, excel_file)
-            print(f"📊 Dashboard Excel: {excel_file}")
+            generate_report(csv_file)
+            print(f"📊 Dashboard Excel gerado!")
         except Exception as e:
             print(f"⚠️  Dashboard não gerado: {e}")
     

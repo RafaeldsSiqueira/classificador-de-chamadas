@@ -8,9 +8,18 @@ import shutil
 import subprocess
 from datetime import datetime
 from rag_search import RagSearchEngine
+from padroes_operadoras import detectar_padrao_operadora, PADROES_OPERADORAS
 
 class CallClassifier:
-    def __init__(self, model_size="small", device="cpu", compute_type="int8"):
+    def __init__(self, model_size="medium", device="cpu", compute_type="int8"):
+        """
+        Inicializa o classificador com Whisper MEDIUM para melhor acurácia.
+        
+        Modelos disponíveis:
+        - small: Rápido mas impreciso (não recomendado)
+        - medium: Equilibrado - MELHOR para produção ✅
+        - large-v3: Mais preciso mas muito lento
+        """
         print(f"Carregando modelo Whisper: {model_size}...")
         self.model = WhisperModel(model_size, device=device, compute_type=compute_type)
 
@@ -390,24 +399,43 @@ class CallClassifier:
         if is_beep:
             beep_details = f"Beep detectado: {freq:.1f}Hz"
 
-        # 3. Transcrever
+        # 3. Transcrever - SEMPRE transcreve, independente do RMS
         text = self.transcribe(file_path)
         result["transcricao"] = text
         
-        # FILTRO ANTI-ALUCINAÇÃO: Se RMS muito baixo (< 0.05), verifica se transcrição é confiável
-        # RMS baixo + texto curto/suspeito = provável alucinação do Whisper
-        if rms_val < 0.05 and text:
+        # MELHORIA: Normaliza variações ortográficas ANTES de qualquer análise
+        text_normalized = text.lower().strip()
+        # Correções ortográficas comuns do Whisper para voicemail
+        text_normalized = text_normalized.replace("voiz meio", "voicemail")
+        text_normalized = text_normalized.replace("voiz-meio", "voicemail")
+        text_normalized = text_normalized.replace("voiz", "voicemail")
+        text_normalized = text_normalized.replace("voar sinistro", "voicemail")
+        text_normalized = text_normalized.replace("voce meio", "voicemail")
+        text_normalized = text_normalized.replace("voice meio", "voicemail")
+        text_normalized = text_normalized.replace("correio voz", "correio de voz")
+        
+        # FILTRO ANTI-ALUCINAÇÃO MELHORADO:
+        # Verifica palavras-chave importantes ANTES de ignorar
+        important_keywords = ['encaminhada', 'voicemail', 'voice mail', 'correio', 'recado', 'mensagem']
+        has_important_content = any(keyword in text_normalized for keyword in important_keywords)
+        
+        # Se RMS muito baixo mas tem conteúdo importante, MANTÉM a transcrição
+        if rms_val < 0.05 and text and not has_important_content:
             text_lower = text.lower().strip()
             # Palavras comuns em alucinações quando não há áudio real
-            alucinacao_keywords = ['o que', 'isso', 'bim', 'bip', 'beep', 'ah', 'eh', 'oi', 'alo']
-            # Textos muito curtos (< 15 chars) ou com palavras suspeitas são alucinações
-            is_short = len(text_lower) < 15
+            alucinacao_keywords = ['o que', 'isso', 'bim', 'bip', 'beep', 'ah', 'eh']
+            # Textos muito curtos (< 10 chars) ou com palavras suspeitas são alucinações
+            is_short = len(text_lower) < 10
             has_suspicious_words = any(word in text_lower for word in alucinacao_keywords)
             
             if is_short or has_suspicious_words:
-                print(f"   ⚠️  Transcrição ignorada (provável alucinação - RMS baixo: {rms_val:.5f})")
-                text = ""  # Trata como sem transcrição
-                clean_text = ""  # Garante que será tratado como sem fala
+                print(f"   ⚠️  Transcrição de baixa confiança (RMS: {rms_val:.5f}) - mas mantida para análise")
+                # NÃO limpa mais o texto - mantém para análise
+                clean_text = text_normalized.replace(".", "").replace(" ", "").strip()
+            else:
+                clean_text = text_normalized.replace(".", "").replace(" ", "").strip()
+        else:
+            clean_text = text_normalized.replace(".", "").replace(" ", "").strip()
         
         # Limpeza básica para ignorar alucinações de silêncio do Whisper (ex: "..." ou ". .")
         clean_text = text.replace(".", "").replace(" ", "").strip()
@@ -470,34 +498,73 @@ class CallClassifier:
         
         # 4.1 Verificar Padrões Conhecidos (Prioridade MÁXIMA)
         
-        # BUSCA SEMÂNTICA (RAG - NOVO)
-        # Threshold ajustado para 0.70 (70%) - melhor balance entre precisão e cobertura
-        # Threshold anterior de 0.75 ainda era um pouco restritivo
+        # BUSCA SEMÂNTICA (RAG - COM VALIDAÇÃO CRUZADA)
+        # Threshold: 0.62 (62%) - equilibra precisão e recall
+        # NOVO: Validação cruzada de keywords para evitar falsos positivos
         if len(text) > 5:
             # Normaliza texto antes da busca para melhorar matches
-            normalized_text = self.normalize_text_for_rag(text)
-            rag_match, rag_score = self.rag.search(normalized_text, threshold=0.70)
-            if rag_match and rag_score >= 0.75:
+            normalized_for_rag = self.normalize_text_for_rag(text_normalized)
+            rag_match, rag_score = self.rag.search(normalized_for_rag, threshold=0.55)
+            
+            # Threshold principal: 0.62 (62%)
+            if rag_match and rag_score >= 0.62:
                  pattern_name = rag_match['padrao']
-                 print(f"   🎯 RAG HIT: {pattern_name} (Score: {rag_score:.3f})")
+                 pattern_text = rag_match.get('texto', '').lower()
                  
-                 # Extrai classificação específica do padrão RAG
-                 classificacao_especifica, conf_tipo = self.extract_classification_from_rag_match(rag_match, text)
+                 # VALIDAÇÃO CRUZADA: Verifica keywords obrigatórias
+                 # Se score < 0.75, precisa ter keywords relacionadas
+                 validation_passed = True
+                 if rag_score < 0.75:
+                     # Identifica tipo de padrão baseado no texto do padrão
+                     is_voicemail_pattern = any(kw in pattern_text for kw in [
+                         'encaminhada', 'voicemail', 'voice mail', 'correio', 'recado', 'mensagem'
+                     ])
+                     is_operator_pattern = any(kw in pattern_text for kw in [
+                         'operadora', 'inexistente', 'fora de área', 'tente mais tarde', 'número'
+                     ])
+                     is_ura_pattern = any(kw in pattern_text for kw in [
+                         'pressione', 'digite', 'opção', 'menu', 'atendimento'
+                     ])
+                     
+                     # Valida se transcrição tem keywords relacionadas
+                     transcription_lower = text_normalized.lower()
+                     if is_voicemail_pattern:
+                         has_keywords = any(kw in transcription_lower for kw in [
+                             'encaminhada', 'voicemail', 'voice mail', 'correio', 'voz', 'recado'
+                         ])
+                         if not has_keywords:
+                             print(f"   ⚠️  RAG REJEITADO: {pattern_name} (Score: {rag_score:.3f}) - Sem keywords de voicemail")
+                             validation_passed = False
+                     
+                     elif is_operator_pattern:
+                         has_keywords = any(kw in transcription_lower for kw in [
+                             'operadora', 'inexistente', 'fora', 'área', 'tente', 'tarde', 'número'
+                         ])
+                         if not has_keywords:
+                             print(f"   ⚠️  RAG REJEITADO: {pattern_name} (Score: {rag_score:.3f}) - Sem keywords de operadora")
+                             validation_passed = False
                  
-                 # Define resultado com classificação específica e metadados
-                 result["classificacao"] = classificacao_especifica
-                 result["metodo"] = "RAG"
-                 result["origem_conhecida"] = True
-                 result["candidato_rag"] = False
-                 result["confianca_rag"] = rag_score
-                 result["confianca_tipo"] = conf_tipo
-                 result["detalhes"] = f"RAG Match: {pattern_name} (Score: {rag_score:.2f}) → {classificacao_especifica}"
-                 result["padrao_rag"] = pattern_name
-                 # Passa pela normalização para garantir formato consistente
-                 return self.normalize_result(result)
+                 # Se passou na validação, usa o RAG
+                 if validation_passed:
+                     print(f"   🎯 RAG HIT: {pattern_name} (Score: {rag_score:.3f})")
+                     
+                     # Extrai classificação específica do padrão RAG
+                     classificacao_especifica, conf_tipo = self.extract_classification_from_rag_match(rag_match, text_normalized)
+                     
+                     # Define resultado com classificação específica e metadados
+                     result["classificacao"] = classificacao_especifica
+                     result["metodo"] = "RAG"
+                     result["origem_conhecida"] = True
+                     result["candidato_rag"] = False
+                     result["confianca_rag"] = rag_score
+                     result["confianca_tipo"] = conf_tipo
+                     result["detalhes"] = f"RAG Match (validado): {pattern_name} (Score: {rag_score:.2f}) → {classificacao_especifica}"
+                     result["padrao_rag"] = pattern_name
+                     # Passa pela normalização para garantir formato consistente
+                     return self.normalize_result(result)
             # Log quando está próximo mas não passou (para análise)
-            elif rag_score >= 0.65:
-                print(f"   ⚠️  RAG Near-Miss: Score {rag_score:.3f} (abaixo de threshold 0.70)")
+            elif rag_score >= 0.55:
+                print(f"   ⚠️  RAG Near-Miss: Score {rag_score:.3f} (abaixo de threshold 0.62)")
 
         # Se der match aqui, sobrescreve qualquer beep
         for pattern_text, pattern_name in self.known_patterns.items():
@@ -619,81 +686,103 @@ class CallClassifier:
     def normalize_result(self, result):
         """
         Mapeia as categorias técnicas detalhadas para as 5 categorias canônicas do sistema legado.
+        IMPORTANTE: Preserva metadados do RAG (metodo, origem_conhecida, candidato_rag, padrao_rag).
+        NOVO: Classifica padrões RAG de voicemail como "Atendimento de Padrão Conhecido"
         """
         cat = result.get("classificacao", "").upper()
+        
+        # 🔒 PRESERVA metadados se veio do RAG
+        is_from_rag = result.get("metodo") == "RAG"
+        
+        # 🆕 NOVA REGRA: Se veio do RAG e é voicemail/máquina, classifica como "Padrão Conhecido"
+        if is_from_rag and ("MAQUINA" in cat or "MÁQUINA" in cat or "VOICEMAIL" in cat or "CORREIO" in cat):
+            result["classificacao"] = "atendimento de padrão conhecido"
+            # Mantém metadados do RAG
+            return result
         
         # Mapeamento de Normalização
         # LIGAÇÃO MUDA (RMS < 0.002 ou Falha Rápida)
         if "LIGAÇÃO MUDA" in cat or "FALHA DE SINAL" in cat or "REJEIÇÃO" in cat:
             result["classificacao"] = "ligação muda"
-            result["metodo"] = "Regra"
-            result["origem_conhecida"] = False
-            result["candidato_rag"] = True
+            if not is_from_rag:
+                result["metodo"] = "Regra"
+                result["origem_conhecida"] = False
+                result["candidato_rag"] = True
             
         # CLIENTE MUDO (Silêncio Ativo, Linha Presa, Delay)
         elif "CLIENTE MUDO" in cat or "LINHA PRESA" in cat or "PROBLEMA TÉCNICO" in cat:
             result["classificacao"] = "cliente mudo"
-            result["metodo"] = "Regra"
-            result["origem_conhecida"] = False
-            result["candidato_rag"] = True
+            if not is_from_rag:
+                result["metodo"] = "Regra"
+                result["origem_conhecida"] = False
+                result["candidato_rag"] = True
             
         # MÁQUINA (Beep, Voice Mail, Secretaria)
         if "MAQUINA" in cat or "MÁQUINA" in cat or "SECRETÁRIA" in cat or "VOICEMAIL" in cat or "CORREIO" in cat:
             result["classificacao"] = "atendimento de maquina"
-            result["metodo"] = "Heurística"
-            result["origem_conhecida"] = False
-            result["candidato_rag"] = True
+            if not is_from_rag:
+                result["metodo"] = "Heurística"
+                result["origem_conhecida"] = False
+                result["candidato_rag"] = True
         
         elif "OPERADORA" in cat or "ANÚNCIO" in cat or "EXISTE" in cat or "FORA DE ÁREA" in cat:
             result["classificacao"] = "anúncio_da_operadora"
-            result["metodo"] = "Heurística"
-            result["origem_conhecida"] = False
-            result["candidato_rag"] = True
+            if not is_from_rag:
+                result["metodo"] = "Heurística"
+                result["origem_conhecida"] = False
+                result["candidato_rag"] = True
             
         elif "PADRÃO CONHECIDO" in cat:
              result["classificacao"] = "atendimento de padrão conhecido"
-             result["metodo"] = "Heurística"
-             result["origem_conhecida"] = False
-             result["candidato_rag"] = True
+             if not is_from_rag:
+                 result["metodo"] = "Heurística"
+                 result["origem_conhecida"] = False
+                 result["candidato_rag"] = True
              
         elif "CLIENTE MUDO" in cat or "LINHA_PRESA" in cat or "LINHA PRESA" in cat or "DELAY" in cat:
             # Mapeia tudo que é silêncio de espera ou linha presa para 'cliente mudo'
             result["classificacao"] = "cliente mudo"
-            result["metodo"] = "Regra"
-            result["origem_conhecida"] = False
-            result["candidato_rag"] = True
+            if not is_from_rag:
+                result["metodo"] = "Regra"
+                result["origem_conhecida"] = False
+                result["candidato_rag"] = True
             
         elif "LIGAÇÃO MUDA" in cat or "FALHA_SINAL" in cat or "FALHA DE SINAL" in cat or "REJEIÇÃO" in cat:
             # Mapeia falhas e silêncio absoluto para 'ligação muda'
              result["classificacao"] = "ligação muda"
-             result["metodo"] = "Regra"
-             result["origem_conhecida"] = False
-             result["candidato_rag"] = True
+             if not is_from_rag:
+                 result["metodo"] = "Regra"
+                 result["origem_conhecida"] = False
+                 result["candidato_rag"] = True
 
         elif "HUMANO" in cat:
              result["classificacao"] = "atendimento humano" # Padronizado
-             result["metodo"] = "Heurística"
-             result["origem_conhecida"] = False
-             result["candidato_rag"] = True
+             if not is_from_rag:
+                 result["metodo"] = "Heurística"
+                 result["origem_conhecida"] = False
+                 result["candidato_rag"] = True
         
         elif "OUTRO" in cat:
             # Se a IA não soube, tentamos salvar pela duração ou texto
             desc = result.get("detalhes", "").lower() + result.get("transcricao", "").lower()
             if "correio" in desc or "recado" in desc or "encaminhada" in desc:
                  result["classificacao"] = "atendimento de maquina"
-                 result["metodo"] = "Heurística"
-                 result["origem_conhecida"] = False
-                 result["candidato_rag"] = True
+                 if not is_from_rag:
+                     result["metodo"] = "Heurística"
+                     result["origem_conhecida"] = False
+                     result["candidato_rag"] = True
             elif len(result.get("transcricao", "")) < 5:
                  result["classificacao"] = "ligação muda" # Vazio -> Muda
-                 result["metodo"] = "Regra"
-                 result["origem_conhecida"] = False
-                 result["candidato_rag"] = True
+                 if not is_from_rag:
+                     result["metodo"] = "Regra"
+                     result["origem_conhecida"] = False
+                     result["candidato_rag"] = True
             else:
                  result["classificacao"] = "atendimento de maquina" # Default seguro para auditoria: Máquina (contém áudio estranho)
-                 result["metodo"] = "Heurística"
-                 result["origem_conhecida"] = False
-                 result["candidato_rag"] = True
+                 if not is_from_rag:
+                     result["metodo"] = "Heurística"
+                     result["origem_conhecida"] = False
+                     result["candidato_rag"] = True
 
         return result
 
