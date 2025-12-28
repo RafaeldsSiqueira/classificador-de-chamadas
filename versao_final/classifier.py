@@ -1,3 +1,5 @@
+<<<<<<< Current (Your changes)
+=======
 import librosa
 import numpy as np
 from faster_whisper import WhisperModel
@@ -45,6 +47,76 @@ class CallClassifier:
         default_patterns_file = "Audio de atendimento de padrão conhecido/resumo_padroes_identificados.csv"
         if os.path.exists(default_patterns_file):
             self.load_patterns_from_csv(default_patterns_file)
+
+    def normalize_text_for_rag(self, text):
+        """
+        Normaliza texto antes da busca no RAG para melhorar matches.
+        Corrige erros comuns de transcrição automaticamente.
+        """
+        if not text:
+            return text
+        
+        normalized = text.lower().strip()
+        
+        # Correções de erros comuns de transcrição
+        # Ordem importa: correções mais específicas primeiro
+        corrections = [
+            # Voicemail/Voice Mail (correções específicas primeiro)
+            ('vocemail', 'voicemail'),
+            ('voizmel', 'voicemail'),
+            ('voiz meio', 'voicemail'),
+            ('voce meio', 'voicemail'),
+            ('voiz mail', 'voicemail'),
+            ('voce mail', 'voicemail'),
+            ('vois mail', 'voicemail'),
+            ('voice meio', 'voicemail'),
+            ('voise mail', 'voicemail'),
+            
+            # Correio de voz
+            ('correio devoz', 'correio de voz'),
+            ('correio de vos', 'correio de voz'),
+            # Substitui "correio de vo" apenas quando não é seguido de "z" (para não alterar "voz" correto)
+            # Usa regex-like com verificação manual
+            ('correio de vo', 'correio de voz'),
+            
+            # Ligação
+            ('ligastrão', 'ligação'),
+            ('ligastrao', 'ligação'),
+            ('ligacão', 'ligação'),
+            ('ligacao', 'ligação'),
+            
+            # Encaminhada/Encaminhado
+            ('encaminhadao', 'encaminhada'),
+            ('encaminhado', 'encaminhada'),
+            
+            # Caixa postal
+            ('caixa posta l', 'caixa postal'),
+            ('caixa posta', 'caixa postal'),
+            
+            # Recado (plural)
+            ('recados', 'recado'),
+            
+            # Não foi possível
+            ('nao foi possivel', 'não foi possível'),
+            ('não foi possivel', 'não foi possível'),
+            ('nao foi possível', 'não foi possível'),
+        ]
+        
+        # Aplica correções na ordem especificada
+        # Evita substituições que corrompem texto já correto
+        for error, correction in corrections:
+            # Verifica se o erro existe antes de substituir
+            if error in normalized:
+                # Caso especial: não substituir "correio de voz" se já estiver correto
+                if error == 'correio de vo' and 'correio de voz' in normalized:
+                    continue
+                normalized = normalized.replace(error, correction)
+        
+        # Remove espaços múltiplos
+        import re
+        normalized = re.sub(r'\s+', ' ', normalized)
+        
+        return normalized.strip()
 
     def load_patterns_from_csv(self, csv_path):
         if not os.path.exists(csv_path):
@@ -181,7 +253,10 @@ class CallClassifier:
             "caminho_completo": os.path.abspath(file_path),
             "classificacao": "ERRO",
             "detalhes": "",
-            "transcricao": ""
+            "transcricao": "",
+            "duracao": 0.0,  # Campo explícito para duração
+            "rms": 0.0,      # Campo explícito para RMS
+            "is_beep": False # Campo explícito para beep
         }
 
         if y is None:
@@ -191,17 +266,26 @@ class CallClassifier:
         # 1. Detectar Ligação Muda (Silêncio Absoluto/Baixo RMS)
         is_silence, rms_val = self.detect_silence(y)
         duration = len(y) / sr
+        result["duracao"] = duration
+        result["rms"] = rms_val
+        
+        # Verifica se realmente não tem áudio (RMS muito baixo)
+        # Threshold ajustado: RMS < 0.01 para considerar sem áudio útil
+        if rms_val < 0.01:
+            # Silêncio absoluto ou ruído mínimo - LIGAÇÃO MUDA
+            if rms_val < 0.002:
+                result["classificacao"] = "LIGAÇÃO MUDA"
+                result["detalhes"] = f"Silêncio Técnico (Sem áudio) - RMS: {rms_val:.5f}"
+            else:
+                # RMS muito baixo (0.002-0.01) - também é ligação muda
+                # Pode ter ruído mínimo mas não áudio útil
+                result["classificacao"] = "LIGAÇÃO MUDA"
+                result["detalhes"] = f"Áudio mínimo/ruído (Sem fala) - RMS: {rms_val:.5f} - Dur: {duration:.1f}s"
+            return self.normalize_result(result)
         
         if is_silence:
             # NOVA LÓGICA DE DURAÇÃO E RMS (Refinada v3.0)
-            
-            # 1. Silêncio Técnico/Absoluto (RMS < 0.002) -> LIGAÇÃO MUDA
-            if rms_val < 0.002:
-                 result["classificacao"] = "LIGAÇÃO MUDA"
-                 result["detalhes"] = f"Silêncio Técnico (Sem áudio) - RMS: {rms_val:.5f}"
-                 return result
-
-            # 2. Lógica Temporal para Silêncio Ativo (0.002 < RMS < 0.05)
+            # Lógica Temporal para Silêncio Ativo (RMS entre 0.01 e 0.05)
             # Existe "ar" na linha, mas ninguém fala.
             if duration <= 2.5:
                 result["classificacao"] = "FALHA DE SINAL / REJEIÇÃO"
@@ -213,11 +297,18 @@ class CallClassifier:
                  result["classificacao"] = "CLIENTE MUDO" # Fallback (ex: 8.5s)
                  
             result["detalhes"] = f"RMS: {rms_val:.4f} - Dur: {duration:.1f}s"
-            return result
+            return self.normalize_result(result)
 
         # 2. Detectar Atendimento de Máquina via Beep (Mas não retorna ainda!)
-        # ... (código existente)
+        # IMPORTANTE: Se RMS muito baixo, não é beep real de atendimento
         is_beep, freq = self.detect_beep(y, sr)
+        # Se RMS muito baixo (< 0.01), mesmo que detecte beep, não confia
+        # Pode ser apenas ruído de linha, não beep de máquina
+        if is_beep and rms_val < 0.01:
+            is_beep = False  # Ignora beep fraco quando RMS muito baixo
+            print(f"   ⚠️  Beep fraco ignorado (RMS muito baixo: {rms_val:.5f})")
+        
+        result["is_beep"] = is_beep
         beep_details = ""
         if is_beep:
             beep_details = f"Beep detectado: {freq:.1f}Hz"
@@ -225,6 +316,21 @@ class CallClassifier:
         # 3. Transcrever
         text = self.transcribe(file_path)
         result["transcricao"] = text
+        
+        # FILTRO ANTI-ALUCINAÇÃO: Se RMS muito baixo (< 0.05), verifica se transcrição é confiável
+        # RMS baixo + texto curto/suspeito = provável alucinação do Whisper
+        if rms_val < 0.05 and text:
+            text_lower = text.lower().strip()
+            # Palavras comuns em alucinações quando não há áudio real
+            alucinacao_keywords = ['o que', 'isso', 'bim', 'bip', 'beep', 'ah', 'eh', 'oi', 'alo']
+            # Textos muito curtos (< 15 chars) ou com palavras suspeitas são alucinações
+            is_short = len(text_lower) < 15
+            has_suspicious_words = any(word in text_lower for word in alucinacao_keywords)
+            
+            if is_short or has_suspicious_words:
+                print(f"   ⚠️  Transcrição ignorada (provável alucinação - RMS baixo: {rms_val:.5f})")
+                text = ""  # Trata como sem transcrição
+                clean_text = ""  # Garante que será tratado como sem fala
         
         # Limpeza básica para ignorar alucinações de silêncio do Whisper (ex: "..." ou ". .")
         clean_text = text.replace(".", "").replace(" ", "").strip()
@@ -243,43 +349,60 @@ class CallClassifier:
 
         if not clean_text:
             # Tem áudio (não é silêncio absoluto), mas sem fala inteligível
-             if is_beep:
-                 # Vai ser tratado no bloco 4.2 abaixo
-                 pass
-             else:
-                 # Sem beep e sem fala -> CLIENTE MUDO Clássico (ou Ruído)
-                 if duration <= 2.5:
+            # Se RMS muito baixo (< 0.05), sem texto confiável, é ligação muda (ruído mínimo)
+            # RMS < 0.05 indica que não há áudio útil, apenas ruído de linha
+            if rms_val < 0.05:
+                result["classificacao"] = "LIGAÇÃO MUDA"
+                result["detalhes"] = f"Áudio mínimo/ruído sem fala útil - RMS: {rms_val:.5f} - Dur: {duration:.1f}s"
+                return self.normalize_result(result)
+            
+            if is_beep:
+                # Vai ser tratado no bloco 4.2 abaixo
+                pass
+            else:
+                # Sem beep e sem fala -> CLIENTE MUDO Clássico (ou Ruído)
+                # RMS >= 0.05 indica que há mídia ativa (ar na linha), mas sem fala
+                if duration <= 2.5:
                     result["classificacao"] = "FALHA DE SINAL / REJEIÇÃO"
-                 elif 2.5 < duration < 8.0:
+                elif 2.5 < duration < 8.0:
                     result["classificacao"] = "CLIENTE MUDO / DELAY"
-                 elif duration >= 9.5:
+                elif duration >= 9.5:
                     result["classificacao"] = "LINHA PRESA / PROBLEMA TÉCNICO"
-                 else:
+                else:
                     result["classificacao"] = "CLIENTE MUDO"
                  
-                 result["detalhes"] = f"Mídia ativa sem fala detectada - Dur: {duration:.1f}s"
-                 return result
+                result["detalhes"] = f"Mídia ativa sem fala detectada - Dur: {duration:.1f}s"
+                return self.normalize_result(result)
 
         # 4. Analisar conteúdo textual
         
         # 4.1 Verificar Padrões Conhecidos (Prioridade MÁXIMA)
         
         # BUSCA SEMÂNTICA (RAG - NOVO)
+        # Threshold ajustado para 0.70 (70%) - melhor balance entre precisão e cobertura
+        # Threshold anterior de 0.75 ainda era um pouco restritivo
         if len(text) > 5:
-            rag_match, rag_score = self.rag.search(text, threshold=0.90)
-            if rag_match and rag_score >= 0.90:
+            # Normaliza texto antes da busca para melhorar matches
+            normalized_text = self.normalize_text_for_rag(text)
+            rag_match, rag_score = self.rag.search(normalized_text, threshold=0.70)
+            if rag_match and rag_score >= 0.75:
                  pattern_name = rag_match['padrao']
                  print(f"   🎯 RAG HIT: {pattern_name} (Score: {rag_score:.3f})")
                  result["classificacao"] = "ATENDIMENTO DE PADRÃO CONHECIDO"
                  result["detalhes"] = f"RAG Semantic Match: {pattern_name} (Conf: {rag_score:.2f})"
-                 return result
+                 # Passa pela normalização para garantir formato consistente
+                 return self.normalize_result(result)
+            # Log quando está próximo mas não passou (para análise)
+            elif rag_score >= 0.65:
+                print(f"   ⚠️  RAG Near-Miss: Score {rag_score:.3f} (abaixo de threshold 0.70)")
 
         # Se der match aqui, sobrescreve qualquer beep
         for pattern_text, pattern_name in self.known_patterns.items():
             if pattern_text in text:
                 result["classificacao"] = "ATENDIMENTO DE PADRÃO CONHECIDO"
                 result["detalhes"] = f"Padrão identificado: {pattern_name}"
-                return result
+                # Passa pela normalização para garantir formato consistente
+                return self.normalize_result(result)
 
         # 4.2 Se não for padrão conhecido, mas tinha beep
         if is_beep:
@@ -292,7 +415,7 @@ class CallClassifier:
                 # Tem fala e tem beep -> Provável Secretária Eletrônica falando
                 result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
                 result["detalhes"] = f"{beep_details} + Texto: {text[:20]}..."
-                return result
+                return self.normalize_result(result)
             else:
                 # Tem Beep mas não tem fala relevante.
                 # Assumimos que é sinalização de rede ou ruído tonal.
@@ -329,7 +452,7 @@ class CallClassifier:
                     
                 result["classificacao"] = final_classification
                 result["detalhes"] = f"{base_detail} - Sem fala útil - Dur: {duration:.1f}s"
-                return result
+                return self.normalize_result(result)
 
         # 4.3 Verificar Gatilhos de Máquina e Operadora
         for category, triggers in self.triggers.items():
@@ -337,7 +460,28 @@ class CallClassifier:
                 if trigger in text:
                     result["classificacao"] = category
                     result["detalhes"] = f"Gatilho: '{trigger}'"
-                    return result
+                    return self.normalize_result(result)
+
+        # 4.4 Heurísticas Simples para Humanos Óbvios (Antes do LLM)
+        # Detecta casos óbvios de humanos para evitar chamadas desnecessárias ao LLM
+        text_lower = text.lower()
+        saudoes_comuns = ["alô", "oi", "olá", "bom dia", "boa tarde", "boa noite", "olá bom dia"]
+        perguntas_comuns = ["como posso ajudar", "em que posso ajudar", "preciso de", "gostaria de"]
+        
+        tem_saudacao = any(saudacao in text_lower for saudacao in saudoes_comuns)
+        tem_pergunta = any(pergunta in text_lower for pergunta in perguntas_comuns)
+        texto_substantivo = len(text.split()) > 5
+        nao_e_maquina = not any(word in text_lower for word in ["recado", "caixa postal", "após o sinal", "grave seu"])
+        
+        if tem_saudacao and texto_substantivo and nao_e_maquina:
+            result["classificacao"] = "HUMANO"
+            result["detalhes"] = f"Detecção heurística: Saudação + texto substantivo ({len(text.split())} palavras)"
+            return self.normalize_result(result)
+        
+        if tem_pergunta and texto_substantivo and nao_e_maquina:
+            result["classificacao"] = "HUMANO"
+            result["detalhes"] = f"Detecção heurística: Pergunta + texto substantivo ({len(text.split())} palavras)"
+            return self.normalize_result(result)
 
         if len(text.split()) > 10 and "alô" not in text:
              # Se texto longo sem saudação e não caiu em padrões acima, provavelmente é robô/máquina genérica
@@ -364,29 +508,39 @@ class CallClassifier:
             result["classificacao"] = "cliente mudo"
             
         # MÁQUINA (Beep, Voice Mail, Secretaria)
-        elif "MÁQUINA" in cat or "MAQUINA" in cat:
+        if "MAQUINA" in cat or "MÁQUINA" in cat or "SECRETÁRIA" in cat or "VOICEMAIL" in cat or "CORREIO" in cat:
             result["classificacao"] = "atendimento de maquina"
-            
-        # OPERADORA (Não existe, fora de área)
-        elif "OPERADORA" in cat:
+        
+        elif "OPERADORA" in cat or "ANÚNCIO" in cat or "EXISTE" in cat or "FORA DE ÁREA" in cat:
             result["classificacao"] = "anúncio_da_operadora"
             
-        # PADRÃO CONHECIDO (RAG, Texto Exato)
-        elif "PADRÃO" in cat or "PADRAO" in cat:
-            result["classificacao"] = "atendimento de padrão conhecido"
+        elif "PADRÃO CONHECIDO" in cat:
+             result["classificacao"] = "atendimento de padrão conhecido"
+             
+        elif "CLIENTE MUDO" in cat or "LINHA_PRESA" in cat or "LINHA PRESA" in cat or "DELAY" in cat:
+            # Mapeia tudo que é silêncio de espera ou linha presa para 'cliente mudo'
+            result["classificacao"] = "cliente mudo"
             
-        # HUMANO (Não mapeado nas 5 originais, mantemos ou jogamos para Padrão?)
-        # Por segurança, mantemos como HUMANO para destaque, a não ser que o usuário peça para mudar.
-        elif "HUMANO" in cat:
-             result["classificacao"] = "HUMANO" # (Pode ser alterado para 'atendimento humano' se desejar)
+        elif "LIGAÇÃO MUDA" in cat or "FALHA_SINAL" in cat or "FALHA DE SINAL" in cat or "REJEIÇÃO" in cat:
+            # Mapeia falhas e silêncio absoluto para 'ligação muda'
+             result["classificacao"] = "ligação muda"
 
-        # Se chegou aqui, tem fala mas não caiu nas regras conhecidas.
-        # Provavelmente humano ou algo não mapeado.
-        elif "FALA DETECTADA" in cat:
-            result["classificacao"] = "HUMANO"
-            result["detalhes"] = "Humano ou Padrão Novo"
+        elif "HUMANO" in cat:
+             result["classificacao"] = "atendimento humano" # Padronizado
+        
+        elif "OUTRO" in cat:
+            # Se a IA não soube, tentamos salvar pela duração ou texto
+            desc = result.get("detalhes", "").lower() + result.get("transcricao", "").lower()
+            if "correio" in desc or "recado" in desc or "encaminhada" in desc:
+                 result["classificacao"] = "atendimento de maquina"
+            elif len(result.get("transcricao", "")) < 5:
+                 result["classificacao"] = "ligação muda" # Vazio -> Muda
+            else:
+                 result["classificacao"] = "atendimento de maquina" # Default seguro para auditoria: Máquina (contém áudio estranho)
 
         return result
+
+
 
     def process_batch(self, input_path, output_csv="relatorios/relatorio_chamadas.csv"):
         results = []
@@ -429,6 +583,15 @@ class CallClassifier:
         
         for cat, count in counts.items():
             print(f"{cat}: {count}")
+        
+        # Gera Dashboard Excel automaticamente
+        try:
+            from generate_report import generate_report
+            print("\n📊 Gerando dashboard Excel...")
+            generate_report(output_csv)
+        except Exception as e:
+            print(f"⚠️  Aviso: Não foi possível gerar dashboard Excel: {e}")
+            print("   (O CSV foi salvo normalmente)")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Classificador de Chamadas")
@@ -442,3 +605,4 @@ if __name__ == "__main__":
 
     classifier = CallClassifier()
     classifier.process_batch(args.input_path, args.output)
+>>>>>>> Incoming (Background Agent changes)

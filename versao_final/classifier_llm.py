@@ -1,5 +1,9 @@
+<<<<<<< Current (Your changes)
+=======
 import os
 import google.generativeai as genai
+import requests
+import json
 from classifier import CallClassifier
 import argparse
 from dotenv import load_dotenv
@@ -15,6 +19,8 @@ class SmartCallClassifier(CallClassifier):
         
         # Configura o Gemini
         self.api_key = api_key or os.getenv("GEMINI_API_KEY")
+        self.groq_api_key = os.getenv("GROQ_API_KEY")
+
         if not self.api_key:
             print("⚠️ AVISO: GEMINI_API_KEY não encontrada. A análise inteligente será pulada.")
             self.llm_enabled = False
@@ -24,83 +30,95 @@ class SmartCallClassifier(CallClassifier):
             self.llm_model = genai.GenerativeModel('gemini-2.5-flash')
             self.llm_enabled = True
             print("✅ Modo Inteligente (LLM) Ativado!")
+            if self.groq_api_key:
+                print("✅ Fallback Ativado: Groq (Llama 3)")
 
-    # Implementação de Backoff Exponencial para Rate Limit (Erro 429) e outros erros de rede
+    # Método interno com retry para o Gemini
     @retry(
         retry=retry_if_exception_type(Exception), 
         wait=wait_exponential(multiplier=2, min=4, max=60),
-        stop=stop_after_attempt(10),
-        before_sleep=lambda retry_state: print(f"⚠️ Erro na API (Tentativa {retry_state.attempt_number}). Aguardando {retry_state.next_action.sleep}s...")
+        stop=stop_after_attempt(5),
+        before_sleep=lambda retry_state: print(f"⚠️ Erro no Gemini (Tentativa {retry_state.attempt_number})...")
     )
-    def analyze_with_llm(self, text, duration=0.0):
+    def _call_gemini_with_retry(self, prompt):
+        return self.llm_model.generate_content(prompt)
+
+    def analyze_with_llm(self, text, duration=0.0, rms=0.0, is_beep=False):
         if not self.llm_enabled:
             return None
 
-        # 1. Busca Contexto no RAG (Few-Shot Learning)
-        # Tenta achar exemplos históricos parecidos com o texto atual
+        # RAG Context (Few-Shot Learning)
+        # Threshold 0.65 é mais permissivo para Few-Shot - mesmo similaridade parcial ajuda o LLM
         rag_context = ""
         try:
-            # Baixa o threshold para trazer exemplos mesmo que vagos (ex: "...")
-            match, score = self.rag.search(text, threshold=0.75)
+            match, score = self.rag.search(text, threshold=0.65)
             if match:
-                rag_context = f"""
-                EXEMPLO HISTÓRICO SIMILAR (Referência):
-                - Texto: "{match['texto']}"
-                - Classificação Típica: ATENDIMENTO DE PADRÃO CONHECIDO (Padrão: {match['padrao']})
-                - Similaridade: {score:.2f}
-                Use este exemplo como guia se o texto atual for muito parecido.
-                """
-            else:
-                rag_context = "Sem exemplos históricos exatos. Use seu julgamento base."
+                rag_context = f"EXEMPLO HISTÓRICO: Texto: '{match['texto']}' -> {match['padrao']} (Sim: {score:.2f})"
         except:
-            rag_context = "RAG indisponível."
+            pass
 
-        # 2. Monta o Prompt Enriquecido (Metadados + RAG)
+        # Prompt melhorado com mais contexto
         prompt = f"""
-        Você é um auditor de qualidade de telefonia sênior.
-        Analise a seguinte transcrição de uma chamada telefônica.
-        
-        DADOS TÉCNICOS:
-        - Transcrição: "{text}"
-        - Duração do Áudio: {duration:.1f} segundos
-        {rag_context}
-        
-        REGRAS DE NEGÓCIO (Prioridade):
-        1. Se o texto indica correio de voz/recado -> ATENDIMENTO_MAQUINA.
-        2. Se o texto é mensagem de operadora ("não existe", "cost") -> ANUNCIO_OPERADORA.
-        3. Se o texto é "..." ou vazio:
-           - Duração < 3s -> FALHA_SINAL.
-           - Duração 3s a 9s -> CLIENTE_MUDO.
-           - Duração > 9s -> LINHA_PRESA.
-           - Mas se houver indício de voz humana real -> HUMANO.
-        
-        Sua tarefa é classificar a chamada em uma das seguintes categorias exatas:
-        1. ATENDIMENTO_MAQUINA
-        2. ANUNCIO_OPERADORA
-        3. HUMANO
-        4. FALHA_SINAL (Queda imediata)
-        5. CLIENTE_MUDO (Silêncio de espera)
-        6. LINHA_PRESA (Silêncio longo técnico)
-        7. OUTRO
+Você é um auditor especializado em classificação de chamadas telefônicas.
 
-        Responda APENAS no formato JSON:
-        {{
-            "categoria": "CATEGORIA_AQUI",
-            "confianca": "ALTA/MEDIA/BAIXA",
-            "razao": "Explique usando os dados técnicos e o exemplo histórico se houver"
-        }}
-        """
-        
+CONTEXTO DO ÁUDIO:
+- Transcrição: "{text}"
+- Duração: {duration:.1f}s
+- RMS Médio: {rms:.4f} {"(Áudio ativo)" if rms > 0.01 else "(Baixo volume)"}
+- Beep Detectado: {"Sim" if is_beep else "Não"}
+
+CONTEXTO HISTÓRICO (RAG):
+{rag_context if rag_context else "Nenhum padrão similar encontrado no histórico."}
+
+CATEGORIAS DISPONÍVEIS:
+1. ATENDIMENTO_MAQUINA - Correio de voz, secretária eletrônica, mensagem automática
+2. ANUNCIO_OPERADORA - Mensagem gravada da operadora (número inexistente, fora de área, etc)
+3. HUMANO - Interação humana real com diálogo
+4. FALHA_SINAL - Queda imediata (<3s) ou áudio corrompido
+5. CLIENTE_MUDO - Silêncio de 3-9s sem fala detectada
+6. LINHA_PRESA - Silêncio prolongado >9s indicando problema técnico
+7. OUTRO - Caso não categorizado ou ambíguo
+
+INSTRUÇÕES:
+- Analise o contexto completo (texto + metadados de áudio)
+- Se houver beep + texto sobre recado/caixa postal -> ATENDIMENTO_MAQUINA
+- Se texto longo com saudação natural -> HUMANO
+- Se mensagem formal sobre número/operadora -> ANUNCIO_OPERADORA
+- Use a duração e RMS para validar a classificação
+
+Responda APENAS em JSON válido:
+{{ "categoria": "...", "confianca": "ALTA|MEDIA|BAIXA", "razao": "explicação detalhada" }}
+"""
+
+        # Lógica de Circuit Breaker / Sticky Fallback
+        # Se o Fallback já estiver ativo (devido a falhas anteriores), usa Groq direto
+        if getattr(self, "fallback_mode_active", False) and self.groq_api_key:
+            print("⚡ Modo Fallback Ativo: Usando Groq direto.")
+            fallback_res = self.call_groq_fallback(prompt)
+            if fallback_res: 
+                return json.dumps(fallback_res)
+            else:
+                # Se até o Fallback falhar, retornamos erro genérico para não travar
+                return json.dumps({"categoria": "OUTRO", "razao": "Falha total APIs IA", "confianca": "BAIXA"})
+
+        # Tenta Gemini (Principal)
         try:
-            response = self.llm_model.generate_content(prompt)
-            # Limpeza básica para garantir que pegamos o JSON
+            response = self._call_gemini_with_retry(prompt)
             return response.text.replace('```json', '').replace('```', '').strip()
+            
         except Exception as e:
-            # Se for erro de quota (429), relança para o Tenacity tratar
-            if "429" in str(e):
-                raise e 
-            print(f"Erro na API LLM (Não retriável): {e}")
-            return None
+            print(f"❌ Gemini falhou: {e}")
+            
+            if self.groq_api_key:
+                print("🛡️ ativando Fallback PERMANENTE: Groq (Llama 3)...")
+                # Ativa o modo sticky para as próximas chamadas não sofrerem delay
+                self.fallback_mode_active = True
+                
+                fallback_res = self.call_groq_fallback(prompt)
+                if fallback_res:
+                    return json.dumps(fallback_res)
+                
+            return json.dumps({"categoria": "OUTRO", "razao": "Falha APIs (Gemini Off)", "confianca": "BAIXA"})
 
     # Sobrescrevemos o método classify para injetar a inteligência no final
     def classify(self, file_path):
@@ -108,38 +126,62 @@ class SmartCallClassifier(CallClassifier):
         result = super().classify(file_path)
         
         # Categorias que já consideramos finais e não precisam de LLM
-        skip_categories = [
+        # Verifica de forma case-insensitive (classificação pode estar normalizada em minúsculas)
+        classification_upper = result.get("classificacao", "").upper()
+        skip_keywords = [
             "LIGAÇÃO MUDA", 
-            "ATENDIMENTO DE MÁQUINA", 
-            "ANÚNCIO DE OPERADORA", 
+            "LIGACAO MUDA",
+            "ATENDIMENTO DE MÁQUINA",
+            "ATENDIMENTO DE MAQUINA",
+            "ANÚNCIO DE OPERADORA",
+            "ANUNCIO DE OPERADORA",
             "ATENDIMENTO DE PADRÃO CONHECIDO",
+            "ATENDIMENTO DE PADRAO CONHECIDO",
+            "PADRÃO CONHECIDO",  # Versão curta também
+            "PADRAO CONHECIDO",
             "CLIENTE MUDO",
-            "FALHA DE SINAL",   # Novo - Duração < 2s
-            "LINHA PRESA",      # Novo - Duração > 10s
-            "DELAY"             # Novo - Cliente Mudo / Delay
+            "FALHA DE SINAL",
+            "LINHA PRESA",
+            "DELAY"
         ]
         
-        if result["classificacao"] in skip_categories:
+        # Verifica se a classificação contém alguma das palavras-chave
+        should_skip = any(keyword in classification_upper for keyword in skip_keywords)
+        
+        # Também verifica se foi classificado pelo RAG (detecta nos detalhes)
+        detalhes_upper = result.get("detalhes", "").upper()
+        if "RAG SEMANTIC MATCH" in detalhes_upper or "RAG HIT" in detalhes_upper:
+            should_skip = True
+        
+        if should_skip:
+            # Já foi classificado com alta confiança (RAG, regras, etc) - não precisa LLM
             return result
 
         # Se temos texto e o modo inteligente está ativo, refinamos a classificação
         if self.llm_enabled and result["transcricao"]:
             print(f"   🤖 Enviando para IA analisar contexto...")
                 
-            # Pega a duração dos detalhes (gambiarra técnica mas funciona pois está logada)
-            duration_str = result.get("detalhes", "").split("Dur: ")[-1].replace("s", "")
-            try:
-                dur_val = float(duration_str)
-            except:
-                dur_val = 0.0
+            # Usa campos explícitos (sem parsing de string)
+            duration = result.get("duracao", 0.0)
+            rms = result.get("rms", 0.0)
+            is_beep = result.get("is_beep", False)
 
-            llm_analysis = self.analyze_with_llm(result["transcricao"], duration=dur_val)
-            if not llm_analysis:
-                return result
+            # Chama LLM com contexto completo
+            llm_analysis = self.analyze_with_llm(
+                result["transcricao"], 
+                duration=duration,
+                rms=rms,
+                is_beep=is_beep
+            )
+            
+            # Sleep só se realmente chamou API (tem resposta)
             # Controle de Taxa para Free Tier (10-15 RPM = 1 req a cada 4s é seguro)
-            # Adicionamos um sleep de segurança para evitar erros 429
-            import time
-            time.sleep(4) 
+            if llm_analysis:
+                import time
+                time.sleep(4)  # Rate limiting apenas quando chama API
+            
+            if not llm_analysis:
+                return result 
             
             if llm_analysis:
                 # Aqui você poderia fazer um parse do JSON real, 
@@ -156,11 +198,8 @@ class SmartCallClassifier(CallClassifier):
                     
                     # Se a IA disse "OUTRO" (ou seja, não entendeu nada), tentamos salvar com regras de sinal
                     if cat_ia == "OUTRO":
-                        duration = result.get("detalhes", "").split("Dur: ")[-1].replace("s", "")
-                        try:
-                            dur_val = float(duration)
-                        except:
-                            dur_val = 0
+                        # Usa campo explícito (sem parsing)
+                        dur_val = result.get("duracao", 0.0)
 
                         # Regra 1: Silêncio Longo (>15s) classificado como OUTRO -> LINHA PRESA
                         if dur_val > 15.0:
@@ -185,37 +224,131 @@ class SmartCallClassifier(CallClassifier):
         
         return self.normalize_result(result)
 
+    def call_groq_fallback(self, prompt):
+        """
+        Chama a API da Groq usando requests (Llama 3)
+        """
+        url = "https://api.groq.com/openai/v1/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {self.groq_api_key}",
+            "Content-Type": "application/json"
+        }
+        data = {
+            "model": "llama-3.1-8b-instant", 
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.1
+        }
+        
+        try:
+            resp = requests.post(url, headers=headers, json=data, timeout=10)
+            if resp.status_code != 200:
+                print(f"❌ Groq Error Body: {resp.text}")
+                return None
+            
+            resp.raise_for_status()
+            result = resp.json()
+            content = result['choices'][0]['message']['content']
+            
+            # Tenta parsear JSON
+            try:
+                return json.loads(content)
+            except:
+                # Se não for JSON, tenta extrair com regex ou retorna texto bruto envelopado
+                # Llama 3 as vezes responde texto livre se o prompt não for muito forte
+                import re
+                match = re.search(r'\{.*\}', content, re.DOTALL)
+                if match:
+                    return json.loads(match.group())
+                
+                # Se falhar tudo, envelopa o texto plano
+                return {"categoria": "OUTRO", "razao": f"Groq Raw: {content[:100]}", "confianca": "BAIXA"}
+
+        except Exception as e:
+            print(f"❌ Erro no Fallback Groq: {e}")
+            return None
+
     def organize_files(self, results, base_output_dir):
         """
         Organiza os arquivos processados em pastas baseadas na sua classificação.
+        Separa claramente classificações feitas pela IA das feitas por regras.
+        Quando o LLM (agente) é usado, os arquivos vão para uma pasta específica.
         """
         import shutil
         
         organized_count = 0
         print(f"\n📂 Organizando arquivos em: {base_output_dir}")
         
+        # Pasta específica para classificações feitas pelo agente LLM
+        agente_llm_dir = os.path.join(base_output_dir, "CLASSIFICADOS_PELO_AGENTE_LLM")
+        
         for row in results:
             file_path = row.get("caminho_completo")
-            classification = row.get("classificacao")
+            classification = row.get("classificacao", "")
+            detalhes = row.get("detalhes", "")
             
-            # Limpa o nome da classificação para usar como nome de pasta (mantém legível)
-            # Como já normalizamos antes, 'classification' já está bonito (ex: "cliente mudo")
-            folder_name = classification.strip()
+            # Detecta se foi classificado pela IA/LLM
+            is_ia_classification = classification.startswith("IA:")
+            # Também verifica se há indicação de uso do LLM nos detalhes
+            is_llm_used = is_ia_classification or "IA Raw" in detalhes or "Gemini" in detalhes or "Groq" in detalhes
             
-            # Sanitiza caracteres inválidos para sistema de arquivos, se houver
-            folder_name = "".join([c for c in folder_name if c.isalpha() or c.isdigit() or c in " _-"]).strip()
+            # Extrai a categoria real (remove prefixo "IA:" se houver)
+            if is_ia_classification:
+                category = classification[3:].strip()  # Remove "IA:"
+            else:
+                category = classification.strip()
             
-            target_dir = os.path.join(base_output_dir, folder_name)
+            # Normaliza o nome da categoria para nome de pasta
+            if not category:
+                category = "ERRO"
+            
+            # Normaliza: lowercase, substitui espaços e barras por underscore
+            folder_name = category.lower()
+            folder_name = folder_name.replace(" ", "_")
+            folder_name = folder_name.replace("/", "_")
+            folder_name = folder_name.replace("\\", "_")
+            folder_name = folder_name.replace("-", "_")
+            
+            # Remove acentos e caracteres especiais, mantém apenas alfanuméricos e underscore
+            import unicodedata
+            # Normaliza unicode (NFD = decomposição) e remove diacríticos
+            folder_name = unicodedata.normalize('NFD', folder_name)
+            folder_name = ''.join([c for c in folder_name if unicodedata.category(c) != 'Mn'])
+            # Remove caracteres especiais, mantém apenas alfanuméricos e underscore
+            folder_name = "".join([c for c in folder_name if c.isalnum() or c == "_"]).strip()
+            
+            # Remove underscores múltiplos
+            while "__" in folder_name:
+                folder_name = folder_name.replace("__", "_")
+            
+            # Se foi classificado pelo agente LLM, vai para pasta específica
+            if is_llm_used:
+                # Cria estrutura: CLASSIFICADOS_PELO_AGENTE_LLM/categoria/
+                target_dir = os.path.join(agente_llm_dir, folder_name)
+            else:
+                # Classificações por regras vão para pasta normal
+                target_dir = os.path.join(base_output_dir, folder_name)
             
             if not os.path.exists(target_dir):
                 os.makedirs(target_dir)
+                # Cria um arquivo README explicativo se foi pela IA
+                if is_llm_used:
+                    readme_path = os.path.join(target_dir, "README_AGENTE_LLM.txt")
+                    with open(readme_path, 'w', encoding='utf-8') as f:
+                        f.write("=" * 60 + "\n")
+                        f.write("CLASSIFICAÇÃO PELO AGENTE LLM\n")
+                        f.write("=" * 60 + "\n\n")
+                        f.write(f"Categoria: {category}\n")
+                        f.write(f"Método: Classificação via Agente LLM (Gemini/Groq)\n")
+                        f.write(f"Detalhes: {detalhes}\n")
+                        f.write(f"\nNota: Estas gravações foram classificadas pelo agente de IA\n")
+                        f.write(f"após análise contextual completa (transcrição + metadados).\n")
+                        f.write(f"\nDiferente das classificações por regras (RAG, CSV, heurísticas),\n")
+                        f.write(f"estas requereram processamento via API de LLM.\n")
                 
             if file_path and os.path.exists(file_path):
                 file_name = os.path.basename(file_path)
                 target_path = os.path.join(target_dir, file_name)
                 
-                # Copia o arquivo (não move, para segurança, a menos que queiramos mover)
-                # O usuário pediu "a organização... pode ser usada como modelo", vou copiar para não destruir a fonte
                 try:
                     shutil.copy2(file_path, target_path)
                     organized_count += 1
@@ -223,6 +356,16 @@ class SmartCallClassifier(CallClassifier):
                     print(f"Erro ao copiar {file_name}: {e}")
         
         print(f"✅ {organized_count} arquivos organizados com sucesso.")
+        
+        # Mostra resumo das pastas criadas
+        ia_count = sum(1 for r in results if r.get("classificacao", "").startswith("IA:") or 
+                      "IA Raw" in r.get("detalhes", "") or 
+                      "Gemini" in r.get("detalhes", "") or 
+                      "Groq" in r.get("detalhes", ""))
+        rules_count = len(results) - ia_count
+        if ia_count > 0:
+            print(f"   📊 Classificações pelo Agente LLM: {ia_count} | Por regras: {rules_count}")
+            print(f"   📁 Arquivos do Agente LLM em: {agente_llm_dir}")
 
     def process_batch(self, input_path, output_csv="relatorios/relatorio_inteligente.csv", organize=False):
         # 1. Roda o processamento original
@@ -270,6 +413,15 @@ class SmartCallClassifier(CallClassifier):
         for cat, count in counts.items():
             print(f"{cat}: {count}")
 
+        # Gera Dashboard Excel automaticamente
+        try:
+            from generate_report import generate_report
+            print("\n📊 Gerando dashboard Excel...")
+            generate_report(output_csv)
+        except Exception as e:
+            print(f"⚠️  Aviso: Não foi possível gerar dashboard Excel: {e}")
+            print("   (O CSV foi salvo normalmente)")
+
         # Organização dos Arquivos
         if organize:
             # Cria pasta de arquivos organizados no mesmo nível do relatorio
@@ -287,3 +439,4 @@ if __name__ == "__main__":
     # Instancia a versão Smart
     classifier = SmartCallClassifier(api_key=args.api_key)
     classifier.process_batch(args.input_path, args.output, organize=args.organize)
+>>>>>>> Incoming (Background Agent changes)
