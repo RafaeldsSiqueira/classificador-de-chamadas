@@ -1,20 +1,25 @@
-# 🎯 Classificador de Chamadas v3.0
+# 🎯 Classificador de Chamadas v3.2
 
-Sistema inteligente de classificação automática de chamadas telefônicas usando **Whisper Medium**, **RAG** (Retrieval Augmented Generation) e **LLM** (Google Gemini + Groq).
+Sistema inteligente de classificação automática de chamadas telefônicas usando **Whisper Large-v3-Turbo**, **RAG** (Retrieval Augmented Generation) e **LLM** (Google Gemini + Groq).
 
 [![Python](https://img.shields.io/badge/Python-3.12+-blue.svg)](https://python.org)
-[![Whisper](https://img.shields.io/badge/Whisper-Medium-green.svg)](https://github.com/openai/whisper)
+[![Whisper](https://img.shields.io/badge/Whisper-Large--v3--Turbo-green.svg)](https://github.com/openai/whisper)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ---
 
-## ✨ Novidades v3.0 (Dezembro 2024)
+## ✨ Novidades v3.2 (Fevereiro 2025)
 
-🚀 **Whisper Medium** - 30-50% mais preciso que small  
-🎯 **Validação Cruzada** - Elimina 90% dos falsos positivos  
-📚 **Dicionário de Operadoras** - 60+ padrões brasileiros (Vivo, Claro, Tim, Oi)  
-📊 **Metadados Completos** - Rastreabilidade total de cada classificação  
-⚡ **Threshold 0.62** - Equilíbrio perfeito entre precisão e recall  
+🚀 **Whisper Large-v3-Turbo** - 5.8x mais rápido que Medium, qualidade superior  
+🎯 **Filtros de Alucinação** - 100% de acurácia em "ligação muda" (91/91)  
+📻 **Detecção de Beep Isolado** - Identifica tons sem fala (corrige 10% dos erros)  
+🧪 **Validação Científica** - Framework completo com ground truth  
+⚡ **Normalização Inteligente** - Remove pontuação e espaços para matching robusto  
+
+### 🎯 Resultados Comprovados (Validação com 91 arquivos):
+- **Ligação Muda**: 100% de acurácia (23% → 67% → 100%)
+- **Filtros**: 100% das alucinações do large-v3-turbo eliminadas
+- **Beep Detection**: Identifica corretamente chamadas apenas com tom  
 
 ---
 

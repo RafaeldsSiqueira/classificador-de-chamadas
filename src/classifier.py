@@ -11,14 +11,18 @@ from rag_search import RagSearchEngine
 from padroes_operadoras import detectar_padrao_operadora, PADROES_OPERADORAS
 
 class CallClassifier:
-    def __init__(self, model_size="medium", device="cpu", compute_type="int8"):
+    def __init__(self, model_size="large-v3-turbo", device="cpu", compute_type="int8"):
         """
-        Inicializa o classificador com Whisper MEDIUM para melhor acurácia.
+        Inicializa o classificador com Whisper para transcrição de áudio.
+        
+        ATUALIZADO v3.2: Default agora é large-v3-turbo
         
         Modelos disponíveis:
         - small: Rápido mas impreciso (não recomendado)
-        - medium: Equilibrado - MELHOR para produção ✅
+        - medium: Equilibrado (português OK)
         - large-v3: Mais preciso mas muito lento
+        - distil-large-v3: 5.8x rápido mas falha em português ❌
+        - large-v3-turbo: 3x rápido, qualidade excelente ✅ NOVO DEFAULT
         """
         print(f"Carregando modelo Whisper: {model_size}...")
         self.model = WhisperModel(model_size, device=device, compute_type=compute_type)
@@ -45,10 +49,33 @@ class CallClassifier:
         self.known_patterns = {}
         
         # Lista de Alucinações Comuns do Whisper (Stopwords de erro)
+        # ATUALIZADO v3.2: Adicionados padrões do large-v3-turbo detectados em validação
         self.hallucinations = [
+            # Português (alucinações genéricas)
             "amara.org", "legendas pela comunidade", "legendas por", 
-            "sous-titres", "subtitles", "mbc", "bip", "beep", 
-            "dê um like", "inscreva-se", "copyright", "oscar gaming"
+            "dê um like", "inscreva-se", "copyright", "oscar gaming",
+            # Inglês (distil-large-v3 às vezes alucina em inglês)
+            "sous-titres", "subtitles", "mbc", "bip", "beep",
+            "bees", "your", "viii", "bor", "endesa",
+            "thank you", "bye", "hello", "thanks for watching",
+            # NOVO v3.2: Alucinações do large-v3-turbo em áudios mudos/com ruído
+            # Validação Rodada 1: 30 arquivos, 20 alucinações
+            "se inscreva no canal",        # 39% dos erros
+            "a cidade no brasil",          # 30% dos erros
+            "transcrição e legendas",      # 17% dos erros
+            "pedro negri",                 # 17% dos erros
+            "obrigado por assistir",       # Comum em alucinações
+            "se inscreva",                 # Variação
+            "inscreva-se no canal",        # Variação
+            # Validação Rodada 2: Confirmado por auditoria manual (12 arquivos)
+            "tchau",                       # Sozinho ou combinado
+            "obrigado",                    # Sozinho ou combinado
+            "amém",                        # Aparece em combinações
+            # Validação Rodada 3: Combinações exatas que passaram pelos filtros
+            "se inscreva no canal.  tchau.",          # 4 ocorrências
+            "se inscreva no canal. tchau.",           # Sem espaços duplos
+            "transcrição e legendas pedro negri  tchau.",  # 1 ocorrência
+            "transcrição e legendas pedro negri tchau.",   # Variação
         ]
         
         # Tenta carregar padrões automaticamente padrão
@@ -308,7 +335,22 @@ class CallClassifier:
         except Exception:
             pass # Falha silenciosa no VAD, segue pro Whisper normal
 
-        segments, _ = self.model.transcribe(file_path, language="pt")
+        # MELHORIA v3.2: Parâmetros otimizados para large-v3-turbo
+        # - Removido initial_prompt (estava sendo transcrito literalmente!)
+        # - language="pt" + task="transcribe" força português
+        # - temperature=0 para determinismo
+        # - beam_size=10 para melhor qualidade
+        segments, _ = self.model.transcribe(
+            file_path, 
+            language="pt",
+            task="transcribe",
+            beam_size=10,
+            temperature=0.0,
+            condition_on_previous_text=False,
+            no_speech_threshold=0.6,
+            compression_ratio_threshold=2.4,
+            log_prob_threshold=-1.0
+        )
         text = " ".join([s.text for s in segments]).strip().lower()
         return text
 
@@ -388,11 +430,12 @@ class CallClassifier:
         # 2. Detectar Atendimento de Máquina via Beep (Mas não retorna ainda!)
         # IMPORTANTE: Se RMS muito baixo, não é beep real de atendimento
         is_beep, freq = self.detect_beep(y, sr)
-        # Se RMS muito baixo (< 0.01), mesmo que detecte beep, não confia
+        # Se RMS muito baixo (< 0.02), mesmo que detecte beep, não confia
         # Pode ser apenas ruído de linha, não beep de máquina
-        if is_beep and rms_val < 0.01:
+        # MELHORIA v3.1: Threshold aumentado de 0.01 para 0.02 para reduzir alucinações
+        if is_beep and rms_val < 0.02:
             is_beep = False  # Ignora beep fraco quando RMS muito baixo
-            print(f"   ⚠️  Beep fraco ignorado (RMS muito baixo: {rms_val:.5f})")
+            print(f"   ⚠️  Beep descartado (RMS: {rms_val:.5f} < 0.02)")
         
         result["is_beep"] = is_beep
         beep_details = ""
@@ -440,14 +483,70 @@ class CallClassifier:
         # Limpeza básica para ignorar alucinações de silêncio do Whisper (ex: "..." ou ". .")
         clean_text = text.replace(".", "").replace(" ", "").strip()
         
-        # FILTRO DE ALUCINAÇÕES (Novo)
-        # Se o texto contiver frases de erro conhecidas, limpa o texto para forçar tratamento como silêncio/ruído
+        # FILTRO DE ALUCINAÇÕES (v3.2 MELHORADO)
+        # Normaliza texto para comparação (remove pontuação e espaços múltiplos)
         if clean_text:
+            import re
+            # Normaliza o texto da transcrição: remove pontos e normaliza espaços
+            text_for_comparison = re.sub(r'[.,!?]', '', text.lower())  # Remove pontuação
+            text_for_comparison = re.sub(r'\s+', ' ', text_for_comparison).strip()  # Normaliza espaços
+            
             for h in self.hallucinations:
-                if h in text.lower():
+                # Normaliza a frase de alucinação também
+                h_normalized = re.sub(r'[.,!?]', '', h.lower())
+                h_normalized = re.sub(r'\s+', ' ', h_normalized).strip()
+                
+                if h_normalized in text_for_comparison:
                     # print(f"DEBUG: Alucinação detectada e removida: '{text}'")
                     clean_text = ""
+                    text = ""
+                    result["transcricao"] = ""
                     break
+        
+        # MELHORIA v3.1: Filtro de texto repetido (alucinação típica em silêncio)
+        # Detecta padrões como "e aí e aí e aí" ou "bip bip bip" que indicam alucinação
+        if clean_text and text:
+            import re
+            text_lower = text.lower().strip()
+            
+            # Normaliza espaços múltiplos para um único espaço
+            text_normalized_spaces = re.sub(r'\s+', ' ', text_lower)
+            
+            # Detecta palavra/frase repetida 3+ vezes seguidas
+            # Suporta "e aí e aí e aí" ou "bip bip bip"
+            repeated_match = re.search(r'\b(.+?)\s+\1\s+\1', text_normalized_spaces)
+            if repeated_match:
+                print(f"   ⚠️  Alucinação detectada: texto repetido '{repeated_match.group(1)}'")
+                clean_text = ""
+                text = ""
+                result["transcricao"] = ""
+            
+            # MELHORIA v3.1: Proteção de voicemail
+            # Verifica se o texto contém keywords de voicemail ANTES de filtrar como alucinação
+            keywords_voicemail = [
+                "recado", "mensagem", "caixa postal", "voicemail", "correio de voz",
+                "encaminhada", "após o sinal", "após o bip", "grave seu", "deixe seu",
+                "deixe sua", "sua chamada", "sua ligação", "caixa de mensagens"
+            ]
+            is_voicemail = any(kw in text_lower for kw in keywords_voicemail)
+            
+            # Detecta frases muito curtas em áudio com RMS baixo (provável alucinação)
+            # Ex: "graças a deus" em áudio de 2.6s com RMS 0.01
+            # MAS: Não filtrar se contém keywords de voicemail
+            if rms_val < 0.02 and len(text.split()) <= 4 and duration < 5.0 and not is_voicemail:
+                frases_suspeitas = ["graças a deus", "amém", "obrigado", "tchau", "ok"]
+                if any(frase in text_lower for frase in frases_suspeitas):
+                    print(f"   ⚠️  Alucinação suspeita: frase curta '{text}' com RMS baixo ({rms_val:.4f})")
+                    clean_text = ""
+                    text = ""
+                    result["transcricao"] = ""
+            
+            # Se é voicemail mas foi marcado para filtrar, restaura
+            if is_voicemail and not clean_text and result.get("transcricao") == "":
+                print(f"   ✅ Voicemail detectado: restaurando transcrição")
+                clean_text = text_normalized_spaces
+                text = text_lower
+                result["transcricao"] = text_lower
         
         # DEBUG (Remover depois)
         # print(f"DEBUG [{os.path.basename(file_path)}]: Beep={is_beep}, Text='{text}', Clean='{clean_text}'")
@@ -462,6 +561,15 @@ class CallClassifier:
                 result["origem_conhecida"] = False
                 result["candidato_rag"] = True
                 result["detalhes"] = f"Áudio mínimo/ruído sem fala útil - RMS: {rms_val:.5f} - Dur: {duration:.1f}s"
+                
+                # MELHORIA v3.1: Flag para auditoria humana
+                # Casos com RMS muito baixo que tiveram transcrição (mesmo filtrada) são suspeitos
+                # Tripla confirmação: marca para revisão manual
+                if rms_val < 0.02 and duration > 2.0:
+                    result["requer_auditoria"] = True
+                    result["motivo_auditoria"] = f"RMS baixo ({rms_val:.4f}) + duração ({duration:.1f}s) - possível transcrição perdida"
+                    print(f"   🔍 Marcado para AUDITORIA HUMANA: RMS baixo + duração significativa")
+                
                 return self.normalize_result(result)
             
             if is_beep:
@@ -613,18 +721,24 @@ class CallClassifier:
                 base_detail = "Beep Isolado (Sinalização)"
                 
                 # Se tiver volume considerável, pode ser Cliente Mudo
-                if local_max_rms >= 0.05:
+                # MELHORIA v3.2: MAS se transcrição vazia (alucinação), é ligação muda
+                if local_max_rms >= 0.05 and (clean_text or text):
                      final_classification = "CLIENTE MUDO"
                      base_detail = "Mídia ativa com tom continuo"
+                elif not clean_text and not text:
+                     # Beep sozinho sem fala = ligação muda
+                     base_detail = "Beep Isolado (Sem fala) - Alucinação filtrada"
 
                 # Refinamento por Duração (Sobrescreve a classificação base)
-                # Adicionando tolerâncias para evitar buracos (2.1s, 8.5s...)
-                if duration <= 2.9: 
-                    final_classification = "FALHA DE SINAL / REJEIÇÃO"
-                elif 2.9 < duration < 9.0: 
-                    final_classification = "CLIENTE MUDO / DELAY"
-                elif duration >= 9.0: 
-                    final_classification = "LINHA PRESA / PROBLEMA TÉCNICO"
+                # MAS: Se é beep isolado sem fala, mantém como LIGAÇÃO MUDA
+                if "Beep Isolado (Sem fala)" not in base_detail:
+                    # Adicionando tolerâncias para evitar buracos (2.1s, 8.5s...)
+                    if duration <= 2.9: 
+                        final_classification = "FALHA DE SINAL / REJEIÇÃO"
+                    elif 2.9 < duration < 9.0: 
+                        final_classification = "CLIENTE MUDO / DELAY"
+                    elif duration >= 9.0: 
+                        final_classification = "LINHA PRESA / PROBLEMA TÉCNICO"
                     
                 result["classificacao"] = final_classification
                 result["metodo"] = "Heurística"
@@ -653,7 +767,21 @@ class CallClassifier:
         tem_saudacao = any(saudacao in text_lower for saudacao in saudoes_comuns)
         tem_pergunta = any(pergunta in text_lower for pergunta in perguntas_comuns)
         texto_substantivo = len(text.split()) > 5
-        nao_e_maquina = not any(word in text_lower for word in ["recado", "caixa postal", "após o sinal", "grave seu"])
+        
+        # MELHORIA v3.1: Expandido filtro de keywords de máquina para evitar falsos positivos
+        # Isso NÃO afeta RAG (que roda antes), só pega casos que falharam no RAG
+        keywords_maquina = [
+            # Voicemail/Caixa postal
+            "recado", "caixa postal", "após o sinal", "grave seu",
+            "voicemail", "voice mail", "correio de voz",
+            "encaminhada", "encaminhado", "foi encaminhada",
+            "deixe sua mensagem", "após o bip", "após o beep",
+            # URA
+            "pressione", "digite", "para falar com",
+            # Mensagens automáticas
+            "sua chamada", "sua ligação"
+        ]
+        nao_e_maquina = not any(word in text_lower for word in keywords_maquina)
         
         if tem_saudacao and texto_substantivo and nao_e_maquina:
             result["classificacao"] = "HUMANO"

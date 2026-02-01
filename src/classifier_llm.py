@@ -11,7 +11,7 @@ from tenacity import retry, wait_exponential, stop_after_attempt, retry_if_excep
 load_dotenv()
 
 class SmartCallClassifier(CallClassifier):
-    def __init__(self, api_key=None, model_size="medium", device="cpu", compute_type="int8"):
+    def __init__(self, api_key=None, model_size="large-v3-turbo", device="cpu", compute_type="int8"):
         # Inicializa o classificador original (carrega Whisper, etc)
         super().__init__(model_size, device, compute_type)
         
