@@ -181,6 +181,26 @@ def generate_report(csv_path):
                 worksheet_dash.write(f'B{method_row}', count, number_format)
                 worksheet_dash.write(f'C{method_row}', pct / 100, percent_format)
                 method_idx += 1
+        
+        # MELHORIA v3.1: Breakdown de Padrões RAG
+        # Extrai nome do padrão de "RAG Match: padrao202 (Score: 0.78)"
+        import re
+        df['padrao_rag_extraido'] = df['detalhes'].str.extract(r'(padrao\d+)', expand=False)
+        
+        rag_breakdown = df['padrao_rag_extraido'].value_counts().head(10)
+        if len(rag_breakdown) > 0:
+            worksheet_dash.write('A45', '📋 TOP 10 PADRÕES RAG MAIS FREQUENTES', subtitle_format)
+            worksheet_dash.write('A47', 'Padrão', header_table_format)
+            worksheet_dash.write('B47', 'Quantidade', header_table_format)
+            worksheet_dash.write('C47', 'Percentual (%)', header_table_format)
+            
+            for idx, (pattern, count) in enumerate(rag_breakdown.items()):
+                if pattern:  # Ignora NaN
+                    row_num = 48 + idx
+                    pct = (count / len(df)) * 100
+                    worksheet_dash.write(f'A{row_num}', pattern, data_format)
+                    worksheet_dash.write(f'B{row_num}', count, number_format)
+                    worksheet_dash.write(f'C{row_num}', pct / 100, percent_format)
 
     # ---------------------------------------------------------
     # ABA 2: DADOS DETALHADOS (Para Auditoria)

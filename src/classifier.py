@@ -52,7 +52,7 @@ class CallClassifier:
         # ATUALIZADO v3.2: Adicionados padrões do large-v3-turbo detectados em validação
         self.hallucinations = [
             # Português (alucinações genéricas)
-            "amara.org", "legendas pela comunidade", "legendas por", 
+            "amara.org", "legendas pela comunidade", "legendas por", "legenda por", "legenda", 
             "dê um like", "inscreva-se", "copyright", "oscar gaming",
             # Inglês (distil-large-v3 às vezes alucina em inglês)
             "sous-titres", "subtitles", "mbc", "bip", "beep",
@@ -76,6 +76,9 @@ class CallClassifier:
             "se inscreva no canal. tchau.",           # Sem espaços duplos
             "transcrição e legendas pedro negri  tchau.",  # 1 ocorrência
             "transcrição e legendas pedro negri tchau.",   # Variação
+            # Validação Rodada 4 (02/02/2026): Auditoria manual de cliente mudo
+            "abertura",                        # Alucinação em ruído de conexão
+            "boa noite",                       # Alucinação em ruído de conexão
         ]
         
         # Tenta carregar padrões automaticamente padrão
@@ -553,6 +556,39 @@ class CallClassifier:
 
         if not clean_text:
             # Tem áudio (não é silêncio absoluto), mas sem fala inteligível
+            
+            # NOVA LÓGICA v3.2: CLIENTE MUDO vs LIGAÇÃO MUDA
+            # Cliente Mudo = Conexão estabelecida (duração ≥3s) + Presença de áudio (beep OU RMS >0.002)
+            # Ligação Muda = Sem conexão/atendimento
+            
+            # Verifica se há indicadores de CONEXÃO ESTABELECIDA
+            conexao_estabelecida = duration >= 3.0 and (is_beep or rms_val > 0.002)
+            
+            if conexao_estabelecida:
+                # CLIENTE MUDO: Alguém atendeu mas não fala
+                result["classificacao"] = "CLIENTE MUDO"
+                result["metodo"] = "Regra"
+                result["origem_conhecida"] = False
+                result["candidato_rag"] = True
+                
+                if is_beep:
+                    result["detalhes"] = f"Atendimento após beep sem fala - RMS: {rms_val:.5f} - Dur: {duration:.1f}s"
+                else:
+                    result["detalhes"] = f"Conexão ativa sem fala - RMS: {rms_val:.5f} - Dur: {duration:.1f}s"
+                
+                # Refinamento por duração
+                if duration >= 30.0:
+                    result["detalhes"] += " (Linha presa longa)"
+                
+                # EDGE CASE: Marca para auditoria se RMS está na zona limítrofe (borderline)
+                if 0.002 <= rms_val <= 0.005:
+                    result["requer_auditoria"] = True
+                    result["motivo_auditoria"] = f"RMS limítrofe ({rms_val:.5f}) - verificar se é realmente cliente mudo ou ligação muda"
+                    print(f"   ⚠️  Marcado para AUDITORIA: RMS limítrofe {rms_val:.5f}")
+                
+                return self.normalize_result(result)
+            
+            # Se NÃO há conexão estabelecida → continua para LIGAÇÃO MUDA
             # Se RMS muito baixo (< 0.05), sem texto confiável, é ligação muda (ruído mínimo)
             # RMS < 0.05 indica que não há áudio útil, apenas ruído de linha
             if rms_val < 0.05:
@@ -612,7 +648,7 @@ class CallClassifier:
         if len(text) > 5:
             # Normaliza texto antes da busca para melhorar matches
             normalized_for_rag = self.normalize_text_for_rag(text_normalized)
-            rag_match, rag_score = self.rag.search(normalized_for_rag, threshold=0.55)
+            rag_match, rag_score = self.rag.search(normalized_for_rag, threshold=0.50)
             
             # Threshold principal: 0.62 (62%)
             if rag_match and rag_score >= 0.62:
@@ -660,7 +696,8 @@ class CallClassifier:
                      classificacao_especifica, conf_tipo = self.extract_classification_from_rag_match(rag_match, text_normalized)
                      
                      # Define resultado com classificação específica e metadados
-                     result["classificacao"] = classificacao_especifica
+                     result["classificacao"] = "ATENDIMENTO DE PADRÃO CONHECIDO"
+                     result["padrao_identificado"] = classificacao_especifica
                      result["metodo"] = "RAG"
                      result["origem_conhecida"] = True
                      result["candidato_rag"] = False
@@ -670,9 +707,16 @@ class CallClassifier:
                      result["padrao_rag"] = pattern_name
                      # Passa pela normalização para garantir formato consistente
                      return self.normalize_result(result)
-            # Log quando está próximo mas não passou (para análise)
-            elif rag_score >= 0.55:
-                print(f"   ⚠️  RAG Near-Miss: Score {rag_score:.3f} (abaixo de threshold 0.62)")
+            # Log quando está próximo mas não passou (para análise/LLM)
+            elif rag_score >= 0.50:
+                pattern_name = rag_match['padrao'] if rag_match else "Desconhecido"
+                print(f"   ⚠️  RAG Near-Miss: Score {rag_score:.3f} (abaixo de threshold 0.62) - ESCALANDO PARA LLM")
+                
+                # ESCALAÇÃO PARA LLM
+                result["requer_auditoria"] = True
+                result["motivo_auditoria"] = f"RAG Near-Miss (Score: {rag_score:.2f}) - Possível padrão: '{pattern_name}'. Requer validação LLM."
+                result["padrao_rag"] = pattern_name
+
 
         # Se der match aqui, sobrescreve qualquer beep
         for pattern_text, pattern_name in self.known_patterns.items():
@@ -692,13 +736,28 @@ class CallClassifier:
             # Reutiliza clean_text calculado anteriormente
             clean_text_check = clean_text 
             
-            if clean_text_check and len(clean_text_check) > 5:
+            if clean_text_check and len(clean_text_check) > 20:
                 # Tem fala e tem beep -> Provável Secretária Eletrônica falando
                 result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
                 result["metodo"] = "Heurística"
                 result["origem_conhecida"] = False
                 result["candidato_rag"] = True
                 result["detalhes"] = f"{beep_details} + Texto: {text[:20]}..."
+                return self.normalize_result(result)
+            elif clean_text_check and 1 <= len(clean_text_check) <= 20:
+                # EDGE CASE: Transcrição curta (ex: "alô", "oi", "abertura", "boa noite")
+                # Pode ser humano OU máquina - ESCALAR PARA LLM
+                result["classificacao"] = "ATENDIMENTO DE MÁQUINA"  # Classificação padrão
+                result["metodo"] = "Heurística"
+                result["origem_conhecida"] = False
+                result["candidato_rag"] = True
+                result["detalhes"] = f"{beep_details} + Texto curto ambíguo: '{clean_text_check}'"
+                
+                # Marca para auditoria + possível escalação LLM
+                result["requer_auditoria"] = True
+                result["motivo_auditoria"] = f"Transcrição ambígua ('{clean_text_check}') - pode ser humano ou máquina. Requer análise LLM."
+                print(f"   ⚠️  EDGE CASE: Transcrição curta '{clean_text_check}' - Marcado para LLM/Auditoria")
+                
                 return self.normalize_result(result)
             else:
                 # Tem Beep mas não tem fala relevante.

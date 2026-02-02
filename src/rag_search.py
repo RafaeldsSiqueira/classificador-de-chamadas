@@ -2,6 +2,7 @@
 import json
 import numpy as np
 import os
+import hashlib
 import google.generativeai as genai
 from dotenv import load_dotenv
 import itertools
@@ -24,11 +25,19 @@ if keys:
 else:
     current_key = None
 
+# Cache directory
+CACHE_DIR = "cache/embeddings"
+
 class RagSearchEngine:
     def __init__(self, vector_store_path="vector_store.json"):
         self.vector_store_path = vector_store_path
         self.kb = []
+        self.cache_hits = 0
+        self.cache_misses = 0
         self.load_kb()
+        
+        # Cria diretório de cache se não existir
+        os.makedirs(CACHE_DIR, exist_ok=True)
 
     def load_kb(self):
         if os.path.exists(self.vector_store_path):
@@ -38,9 +47,28 @@ class RagSearchEngine:
         else:
             print("RAG: Base vetorial não encontrada. RAG inativo.")
 
+    def _get_cache_path(self, text):
+        """Gera path do cache baseado no hash do texto"""
+        text_hash = hashlib.md5(text.encode()).hexdigest()
+        return os.path.join(CACHE_DIR, f"{text_hash}.json")
+
     def get_embedding(self, text):
+        """Obtém embedding com cache local"""
         global current_key
         if not keys: return None
+        
+        # Verifica cache primeiro
+        cache_path = self._get_cache_path(text)
+        if os.path.exists(cache_path):
+            try:
+                with open(cache_path, 'r') as f:
+                    cached = json.load(f)
+                self.cache_hits += 1
+                return cached['embedding']
+            except:
+                pass  # Cache corrompido, recalcula
+        
+        self.cache_misses += 1
 
         max_retries = len(keys) * 2
         for attempt in range(max_retries):
@@ -51,7 +79,19 @@ class RagSearchEngine:
                     content=text,
                     task_type="retrieval_query"
                 )
-                return result['embedding']
+                embedding = result['embedding']
+                
+                # Salva no cache
+                try:
+                    with open(cache_path, 'w') as f:
+                        json.dump({
+                            'text': text[:100],  # Primeiros 100 chars para referência
+                            'embedding': embedding
+                        }, f)
+                except:
+                    pass  # Falha silenciosa no cache
+                
+                return embedding
             except Exception as e:
                 if "ResourceExhausted" in str(e) or "429" in str(e):
                     print(f"⚠️ RAG Search: Cota excedida na chave ...{current_key[-4:]}. Trocando...")
