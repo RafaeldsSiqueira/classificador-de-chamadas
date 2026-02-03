@@ -425,3 +425,29 @@ if 0.50 <= rag_score < 0.62:
 - Cliente Mudo (96% - Ajustado para 100% após fix)
 - Padrão Conhecido (90% auto + 10% LLM)
 ```
+
+---
+
+## 🐛 PROBLEMA 5: Identificação de Falantes (Agente vs Máquina)
+
+### Sintoma:
+O sistema não distinguia entre um humano atendendo (Agente) e uma gravação (Máquina) apenas pela transcrição, pois ambos geram texto.
+
+### Solução: Implementação de Diarização (Pyannote v3.1)
+
+### Desafios Técnicos Resolvidos (Patches):
+1. **Compatibilidade Torchaudio/SpeechBrain**:
+   - *Erro*: `AttributeError: module 'torchaudio' has no attribute 'list_audio_backends'`
+   - *Causa*: `speechbrain` (dep de `pyannote`) chamava função removida no Torchaudio 2.x.
+   - *Fix*: Patch em tempo de execução (`monkey-patch`) simulando a função removida.
+
+2. **Segurança PyTorch 2.6 (Pickle)**:
+   - *Erro*: `Weights only load failed`
+   - *Causa*: PyTorch 2.6 bloqueia carregamento de objetos arbitrários (segurança).
+   - *Fix*: Adicionado `torch.serialization.add_safe_globals([TorchVersion, Specifications...])`.
+
+### Resultado Final:
+- **Novas Métricas**: `num_speakers` e `trocas_turno`.
+- **Diferenciação**:
+  - 1 Falante = Provável Máquina/Recado.
+  - 2+ Falantes e Turnos de fala = Provável Diálogo Humano.

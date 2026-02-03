@@ -19,7 +19,8 @@ Sistema inteligente de classificação automática de chamadas telefônicas usan
 ### 🎯 Resultados Comprovados (Validação com 91 arquivos):
 - **Ligação Muda**: 100% de acurácia (23% → 67% → 100%)
 - **Filtros**: 100% das alucinações do large-v3-turbo eliminadas
-- **Beep Detection**: Identifica corretamente chamadas apenas com tom  
+- **Beep Detection**: Identifica corretamente chamadas apenas com tom
+- **Diarização (Novo)**: Identifica número de falantes (Agente vs Máquina) 🗣️  
 
 ---
 
@@ -35,6 +36,11 @@ Classifica automaticamente gravações de chamadas em **6 categorias**:
 | 🤐 **Cliente Mudo** | Cliente não fala | Áudio de fundo mas sem fala |
 | 📢 **Anúncio de Operadora** | Mensagens da operadora | "Número inexistente" |
 | ✅ **Atendimento de Padrão Conhecido** | Match com RAG | Padrões já aprendidos |
+
+**Novas Métricas (v3.3):**
+- **Falantes**: Identifica quantos participan da chamada.
+- **Turnos**: Conta as trocas de turno (quem fala).
+- **Auditabilidade**: Salva transcrição bruta (`transcricao_original`).
 
 ---
 
@@ -112,6 +118,10 @@ GEMINI_API_KEY=sua_chave_gemini_aqui
 
 # Groq (Fallback - Opcional)
 GROQ_API_KEY=sua_chave_groq_aqui
+
+# HuggingFace (Obrigatório para Diarização - v3.3)
+# Aceitar licença em: https://hf.co/pyannote/speaker-diarization-3.1
+HF_TOKEN=seu_token_huggingface_write
 ```
 
 **Como obter as chaves:**

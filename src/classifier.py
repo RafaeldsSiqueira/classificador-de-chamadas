@@ -9,6 +9,7 @@ import subprocess
 from datetime import datetime
 from rag_search import RagSearchEngine
 from padroes_operadoras import detectar_padrao_operadora, PADROES_OPERADORAS
+from diarization import SpeakerDiarizer
 
 class CallClassifier:
     def __init__(self, model_size="large-v3-turbo", device="cpu", compute_type="int8"):
@@ -29,6 +30,9 @@ class CallClassifier:
 
         # Inicializa RAG (Busca Semântica)
         self.rag = RagSearchEngine()
+        
+        # Inicializa Diarizador (v3.3)
+        self.diarizer = SpeakerDiarizer()
         
         # Definição dos Gatilhos por Categoria
         self.triggers = {
@@ -448,6 +452,23 @@ class CallClassifier:
         # 3. Transcrever - SEMPRE transcreve, independente do RMS
         text = self.transcribe(file_path)
         result["transcricao"] = text
+        result["transcricao_original"] = text # Mantém original para auditoria mesmo se filtrado
+        
+        # 4. Diarização (Identificação de Falantes) - v3.3
+        # Executa se tiver transcrição original (áudio audível) e duração > 3s
+        # Objetivo: Diferenciar Agente vs Operador
+        if text and duration >= 3.0:
+            print(f"   🗣️  Executando Diarização...")
+            diar_res = self.diarizer.process_file(file_path)
+            result["num_speakers"] = diar_res.get("num_speakers", 0)
+            result["trocas_turno"] = diar_res.get("turns", 0)
+            
+            # Se detectar diálogo real (2+ falantes, 2+ turnos), marca como potencial Humano
+            if result["num_speakers"] >= 2 and result["trocas_turno"] >= 2:
+                result["detalhes"] += f" [Diálogo: {result['num_speakers']} falantes]"
+        else:
+            result["num_speakers"] = 0
+            result["trocas_turno"] = 0
         
         # MELHORIA: Normaliza variações ortográficas ANTES de qualquer análise
         text_normalized = text.lower().strip()
@@ -1037,7 +1058,7 @@ class CallClassifier:
 
         # Gerar CSV (Incremental)
         # Adicionado 'caminho_completo' ao CSV e campos técnicos
-        fieldnames = ['arquivo', 'classificacao', 'detalhes', 'transcricao', 'caminho_completo', 'duracao', 'rms', 'is_beep']
+        fieldnames = ['arquivo', 'classificacao', 'detalhes', 'transcricao', 'transcricao_original', 'caminho_completo', 'duracao', 'rms', 'is_beep', 'num_speakers', 'trocas_turno']
         
         with open(output_csv, 'w', newline='', encoding='utf-8') as csvfile:
             writer = csv.DictWriter(csvfile, fieldnames=fieldnames, extrasaction='ignore')
