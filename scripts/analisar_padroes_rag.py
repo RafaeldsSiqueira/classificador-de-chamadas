@@ -94,3 +94,6 @@ if __name__ == "__main__":
     csv_file = sys.argv[1]
     analisar_uso_padroes(csv_file)
 
+
+
+

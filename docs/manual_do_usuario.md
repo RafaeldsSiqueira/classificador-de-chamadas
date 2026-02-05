@@ -59,4 +59,58 @@ Você precisará adicionar seu token no arquivo `.env`:
     HF_TOKEN=seu_token_que_começa_com_hf_...
     ```
 
+
 > **Nota:** Se o sistema já está rodando, isso não é necessário, pois o modelo já está salvo no "cache" do computador.
+
+---
+
+
+---
+
+## 🛠️ Guia de Execução e Ferramentas
+
+O sistema possui diferentes scripts para diferentes necessidades. Abaixo explicamos quando usar cada um.
+
+### 1. Execução Principal (`main.py`)
+> **Use para:** Dia a dia, testes rápidos, poucos arquivos (< 100).
+Este é o script principal e mais atualizado. Ele processa um arquivo por vez (sequencial).
+```bash
+python main.py /caminho/dos/audios --organize
+```
+
+### 2. Processamento em Lote (`scripts/processamento_lote.py`)
+> **Use para:** Grandes volumes (900+ arquivos), alta velocidade.
+Este script usa processamento paralelo (vários arquivos ao mesmo tempo) e permite **retomar** se falhar.
+```bash
+python scripts/processamento_lote.py --pasta /caminho/dos/audios --workers 4
+```
+*   **Automático?**: Não. Você precisa escolher usar este script quando tiver muitos arquivos. O `main.py` não troca para este modo sozinho.
+
+### 3. Manutenção do RAG (`scripts/reconstruir_rag.py`)
+> **Use para:** Atualizar a memória do sistema quando receber novos exemplos de anúncios de operadora.
+
+**Como funciona a pasta de exemplos:**
+Os áudios aprendidos ficam em: `Audio de atendimento de padrão conhecido/<nome_do_padrao>/`.
+*   **Adicionar Novos:** Basta criar uma nova pasta lá (ex: `padrao_novo_vivo`) e colar os áudios `.wav` dentro dela. Não precisa apagar os antigos! O sistema vai ler **tudo** o que estiver lá (novos e antigos) e reconstruir a memória completa.
+
+**Comando:**
+```bash
+python scripts/reconstruir_rag.py
+```
+*Isso atualiza o arquivo `vector_store.json`, que é o cérebro do sistema.*
+
+### 4. Auditoria de Padrões (`scripts/limpar_padroes_humanos.py`)
+> **Use para:** Faxina (Remover humanos infiltrados).
+
+Se você desconfia que na pasta `Audio de atendimento de padrão conhecido` tem gravações de **pessoas reais** misturadas com robôs (o que estragaria a classificação), use esta ferramenta.
+
+**Como funciona:**
+1.  O script analisa os arquivos da pasta de padrão indicada.
+2.  Se identificar um humano, **REMOVE** o arquivo da pasta original.
+3.  **MOVE** para uma pasta de quarentena: `quarentena_humanos/<nome_do_padrao>/`.
+
+**Comando:**
+```bash
+python scripts/limpar_padroes_humanos.py padrao983
+```
+*(Substitua `padrao983` pelo nome da pasta que você quer auditar)*.
