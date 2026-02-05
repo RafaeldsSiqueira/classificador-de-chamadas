@@ -89,8 +89,78 @@ class CallClassifier:
         default_patterns_file = "Audio de atendimento de padrão conhecido/resumo_padroes_identificados.csv"
         if os.path.exists(default_patterns_file):
             self.load_patterns_from_csv(default_patterns_file)
-    
+
+    def is_hallucination(self, text):
+        """
+        Verifica se o texto é uma alucinação conhecida.
+        """
+        if not text:
+            return False
+            
+        text_lower = text.lower().strip()
+        
+        # 1. Filtro por Substring (Para frases longas/específicas)
+        # Se aparecer isso em qualquer lugar, é lixo.
+        substring_hallucinations = [
+             "amara.org", "legendas pela comunidade", "legendas por", "legenda por", 
+             "dê um like", "inscreva-se", "copyright", "oscar gaming",
+             "sous-titres", "subtitles", "mbc", "bip", "beep",
+             "bees", "thanks for watching", "transcrição e legendas",
+             "pedro negri", "se inscreva no canal", "a cidade no brasil",
+             "obrigado por assistir", "sinscreva", "legendado por",
+             "adriana zanotto", "sônia ruberti", "pedro ribeiro carvalho",
+             "extensão 558", "deixe a sua mente", "deixa-se", "grave-se o rick"
+        ]
+        
+        for h in substring_hallucinations:
+            if h in text_lower:
+                return True
+                
+        # 2. Filtro por Match Exato ou Quase Exato (Para palavras comuns)
+        # Só deleta se o texto for APENAS isso (ou muito curto)
+        exact_hallucinations = [
+            "obrigado", "tchau", "amém", "hello", "bye", "vii", "viii", "bor", "endesa", "abertura", "boa noite"
+        ]
+        
+        # Normaliza apenas pontuação básica
+        import re
+        text_clean = re.sub(r'[.,!?]', '', text_lower).strip()
+        
+        if text_clean in exact_hallucinations:
+            return True
+            
+        # Verifica combinações curtas (ex: "Obrigado. Tchau.")
+        if len(text_clean.split()) <= 3:
+             for h in exact_hallucinations:
+                 if h in text_clean:
+                     return True
+
+        return False
+
+
+
     def extract_classification_from_rag_match(self, rag_match, transcription=""):
+        """
+        Extrai classificação específica de um match RAG.
+        Analisa o texto do padrão para determinar o tipo específico.
+        
+        Returns:
+            tuple: (classificacao_especifica, confianca_tipo)
+        """
+        if not rag_match:
+            return ("ATENDIMENTO DE MÁQUINA", "MEDIA")
+            
+        padrao = rag_match.get("padrao", "").lower()
+        texto_padrao = rag_match.get("texto", "").lower()
+        
+        # Palavras-chave para identificar tipos
+        if "operadora" in padrao or "operadora" in texto_padrao or "inexistente" in texto_padrao:
+            return ("ANÚNCIO DE OPERADORA", "ALTA")
+        elif "caixa postal" in texto_padrao or "recado" in texto_padrao or "encaminhada" in texto_padrao:
+            return ("ATENDIMENTO DE MÁQUINA", "ALTA")
+            
+        # Default
+        return ("ATENDIMENTO DE PADRÃO CONHECIDO", "ALTA")
         """
         Extrai classificação específica de um match RAG.
         Analisa o texto do padrão para determinar o tipo específico.
@@ -359,6 +429,13 @@ class CallClassifier:
             log_prob_threshold=-1.0
         )
         text = " ".join([s.text for s in segments]).strip().lower()
+        
+        # FILTRO DE ALUCINAÇÃO (Ativado v3.5)
+        # Verifica se o texto gerado é uma alucinação conhecida
+        if self.is_hallucination(text):
+            print(f"   ⚠️  Alucinação detectada e filtrada: '{text}'")
+            return ""
+            
         return text
 
     def classify(self, file_path):
@@ -454,10 +531,27 @@ class CallClassifier:
         result["transcricao"] = text
         result["transcricao_original"] = text # Mantém original para auditoria mesmo se filtrado
         
+        # OTIMIZAÇÃO (v3.4): Verifica RAG antes para pular Diarização se for máquina óbvia
+        rag_skip_diarization = False
+        if len(text) > 10:
+            try:
+                # Normaliza e verifica RAG com threshold alto (0.85)
+                # Reutiliza o cache de embeddings, então não gera custo extra
+                norm_rag = self.normalize_text_for_rag(text_normalized)
+                match_early, score_early = self.rag.search(norm_rag, threshold=0.85)
+                
+                if match_early:
+                    print(f"   ⚡ RAG Alta Confiança ({score_early:.2f} - {match_early['padrao']}) - Pulando Diarização")
+                    rag_skip_diarization = True
+            except Exception as e:
+                # Se falhar o early check, segue vida normal
+                pass
+
         # 4. Diarização (Identificação de Falantes) - v3.3
         # Executa se tiver transcrição original (áudio audível) e duração > 3s
         # Objetivo: Diferenciar Agente vs Operador
-        if text and duration >= 3.0:
+        # OTIMIZAÇÃO: Não roda se já confirmamos ser máquina pelo RAG (rag_skip_diarization)
+        if text and duration >= 3.0 and not rag_skip_diarization:
             print(f"   🗣️  Executando Diarização...")
             diar_res = self.diarizer.process_file(file_path)
             result["num_speakers"] = diar_res.get("num_speakers", 0)
@@ -507,25 +601,9 @@ class CallClassifier:
         # Limpeza básica para ignorar alucinações de silêncio do Whisper (ex: "..." ou ". .")
         clean_text = text.replace(".", "").replace(" ", "").strip()
         
-        # FILTRO DE ALUCINAÇÕES (v3.2 MELHORADO)
-        # Normaliza texto para comparação (remove pontuação e espaços múltiplos)
-        if clean_text:
-            import re
-            # Normaliza o texto da transcrição: remove pontos e normaliza espaços
-            text_for_comparison = re.sub(r'[.,!?]', '', text.lower())  # Remove pontuação
-            text_for_comparison = re.sub(r'\s+', ' ', text_for_comparison).strip()  # Normaliza espaços
-            
-            for h in self.hallucinations:
-                # Normaliza a frase de alucinação também
-                h_normalized = re.sub(r'[.,!?]', '', h.lower())
-                h_normalized = re.sub(r'\s+', ' ', h_normalized).strip()
-                
-                if h_normalized in text_for_comparison:
-                    # print(f"DEBUG: Alucinação detectada e removida: '{text}'")
-                    clean_text = ""
-                    text = ""
-                    result["transcricao"] = ""
-                    break
+        # FILTRO DE ALUCINAÇÕES (v3.3 - Agora via is_hallucination dentro do transcribe)
+        # O filtro já foi aplicado na chamada de self.transcribe()
+        pass
         
         # MELHORIA v3.1: Filtro de texto repetido (alucinação típica em silêncio)
         # Detecta padrões como "e aí e aí e aí" ou "bip bip bip" que indicam alucinação
@@ -538,12 +616,9 @@ class CallClassifier:
             
             # Detecta palavra/frase repetida 3+ vezes seguidas
             # Suporta "e aí e aí e aí" ou "bip bip bip"
-            repeated_match = re.search(r'\b(.+?)\s+\1\s+\1', text_normalized_spaces)
-            if repeated_match:
-                print(f"   ⚠️  Alucinação detectada: texto repetido '{repeated_match.group(1)}'")
-                clean_text = ""
-                text = ""
-                result["transcricao"] = ""
+            # Filtro de texto repetido REMOVIDO na v3.3
+            # Motivo: Bloqueava falas humanas repetitivas ("pode ligar", "alô alô")
+            pass
             
             # MELHORIA v3.1: Proteção de voicemail
             # Verifica se o texto contém keywords de voicemail ANTES de filtrar como alucinação
@@ -904,14 +979,14 @@ class CallClassifier:
         
         # 🆕 NOVA REGRA: Se veio do RAG e é voicemail/máquina, classifica como "Padrão Conhecido"
         if is_from_rag and ("MAQUINA" in cat or "MÁQUINA" in cat or "VOICEMAIL" in cat or "CORREIO" in cat):
-            result["classificacao"] = "atendimento de padrão conhecido"
+            result["classificacao"] = "ATENDIMENTO DE PADRÃO CONHECIDO"
             # Mantém metadados do RAG
             return result
         
-        # Mapeamento de Normalização
+    # Mapeamento de Normalização
         # LIGAÇÃO MUDA (RMS < 0.002 ou Falha Rápida)
         if "LIGAÇÃO MUDA" in cat or "FALHA DE SINAL" in cat or "REJEIÇÃO" in cat:
-            result["classificacao"] = "ligação muda"
+            result["classificacao"] = "LIGAÇÃO MUDA"
             if not is_from_rag:
                 result["metodo"] = "Regra"
                 result["origem_conhecida"] = False
@@ -919,7 +994,7 @@ class CallClassifier:
             
         # CLIENTE MUDO (Silêncio Ativo, Linha Presa, Delay)
         elif "CLIENTE MUDO" in cat or "LINHA PRESA" in cat or "PROBLEMA TÉCNICO" in cat:
-            result["classificacao"] = "cliente mudo"
+            result["classificacao"] = "CLIENTE MUDO"
             if not is_from_rag:
                 result["metodo"] = "Regra"
                 result["origem_conhecida"] = False
@@ -927,21 +1002,21 @@ class CallClassifier:
             
         # MÁQUINA (Beep, Voice Mail, Secretaria)
         if "MAQUINA" in cat or "MÁQUINA" in cat or "SECRETÁRIA" in cat or "VOICEMAIL" in cat or "CORREIO" in cat:
-            result["classificacao"] = "atendimento de maquina"
+            result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
             if not is_from_rag:
                 result["metodo"] = "Heurística"
                 result["origem_conhecida"] = False
                 result["candidato_rag"] = True
         
         elif "OPERADORA" in cat or "ANÚNCIO" in cat or "EXISTE" in cat or "FORA DE ÁREA" in cat:
-            result["classificacao"] = "anúncio_da_operadora"
+            result["classificacao"] = "ANÚNCIO DE OPERADORA"
             if not is_from_rag:
                 result["metodo"] = "Heurística"
                 result["origem_conhecida"] = False
                 result["candidato_rag"] = True
             
         elif "PADRÃO CONHECIDO" in cat:
-             result["classificacao"] = "atendimento de padrão conhecido"
+             result["classificacao"] = "ATENDIMENTO DE PADRÃO CONHECIDO"
              if not is_from_rag:
                  result["metodo"] = "Heurística"
                  result["origem_conhecida"] = False
@@ -949,7 +1024,7 @@ class CallClassifier:
              
         elif "CLIENTE MUDO" in cat or "LINHA_PRESA" in cat or "LINHA PRESA" in cat or "DELAY" in cat:
             # Mapeia tudo que é silêncio de espera ou linha presa para 'cliente mudo'
-            result["classificacao"] = "cliente mudo"
+            result["classificacao"] = "CLIENTE MUDO"
             if not is_from_rag:
                 result["metodo"] = "Regra"
                 result["origem_conhecida"] = False
@@ -957,14 +1032,14 @@ class CallClassifier:
             
         elif "LIGAÇÃO MUDA" in cat or "FALHA_SINAL" in cat or "FALHA DE SINAL" in cat or "REJEIÇÃO" in cat:
             # Mapeia falhas e silêncio absoluto para 'ligação muda'
-             result["classificacao"] = "ligação muda"
+             result["classificacao"] = "LIGAÇÃO MUDA"
              if not is_from_rag:
                  result["metodo"] = "Regra"
                  result["origem_conhecida"] = False
                  result["candidato_rag"] = True
 
         elif "HUMANO" in cat:
-             result["classificacao"] = "atendimento humano" # Padronizado
+             result["classificacao"] = "ATENDIMENTO HUMANO" # Padronizado
              if not is_from_rag:
                  result["metodo"] = "Heurística"
                  result["origem_conhecida"] = False
@@ -974,19 +1049,19 @@ class CallClassifier:
             # Se a IA não soube, tentamos salvar pela duração ou texto
             desc = result.get("detalhes", "").lower() + result.get("transcricao", "").lower()
             if "correio" in desc or "recado" in desc or "encaminhada" in desc:
-                 result["classificacao"] = "atendimento de maquina"
+                 result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
                  if not is_from_rag:
                      result["metodo"] = "Heurística"
                      result["origem_conhecida"] = False
                      result["candidato_rag"] = True
             elif len(result.get("transcricao", "")) < 5:
-                 result["classificacao"] = "ligação muda" # Vazio -> Muda
+                 result["classificacao"] = "LIGAÇÃO MUDA" # Vazio -> Muda
                  if not is_from_rag:
                      result["metodo"] = "Regra"
                      result["origem_conhecida"] = False
                      result["candidato_rag"] = True
             else:
-                 result["classificacao"] = "atendimento de maquina" # Default seguro para auditoria: Máquina (contém áudio estranho)
+                 result["classificacao"] = "ATENDIMENTO DE MÁQUINA" # Default seguro para auditoria: Máquina (contém áudio estranho)
                  if not is_from_rag:
                      result["metodo"] = "Heurística"
                      result["origem_conhecida"] = False
@@ -1009,17 +1084,11 @@ class CallClassifier:
             file_path = row.get("caminho_completo")
             category = row.get("classificacao", "") or "ERRO"
 
-            # Normaliza nome da pasta
-            folder_name = category.lower()
-            for char in [" ", "/", "\\", "-"]:
+            # Normaliza nome da pasta (Mantém Maiúsculas e Acentos, remove apenas caracteres perigosos)
+            folder_name = category.strip()
+            # Remove caracteres proibidos em sistemas de arquivos
+            for char in ["/", "\\", ":", "*", "?", "\"", "<", ">", "|"]:
                 folder_name = folder_name.replace(char, "_")
-
-            import unicodedata
-            folder_name = unicodedata.normalize('NFD', folder_name)
-            folder_name = "".join([c for c in folder_name if unicodedata.category(c) != 'Mn'])
-            folder_name = "".join([c for c in folder_name if c.isalnum() or c == "_"]).strip()
-            while "__" in folder_name:
-                folder_name = folder_name.replace("__", "_")
 
             target_dir = os.path.join(base_output_dir, folder_name or "erro")
             if not os.path.exists(target_dir):

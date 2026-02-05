@@ -978,3 +978,6 @@ Com as melhorias propostas (focadas em **APRENDIZADO CONTÍNUO** e **VALIDAÇÃO
 
 **Quer que eu comece implementando o Active Learning?** É o que trará maior impacto imediato! 🚀
 
+
+
+

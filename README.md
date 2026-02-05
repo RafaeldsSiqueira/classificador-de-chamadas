@@ -20,7 +20,10 @@ Sistema inteligente de classificação automática de chamadas telefônicas usan
 - **Ligação Muda**: 100% de acurácia (23% → 67% → 100%)
 - **Filtros**: 100% das alucinações do large-v3-turbo eliminadas
 - **Beep Detection**: Identifica corretamente chamadas apenas com tom
-- **Diarização (Novo)**: Identifica número de falantes (Agente vs Máquina) 🗣️  
+- **Diarização (Novo)**: Identifica número de falantes (Agente vs Máquina) 🗣️
+- **Relatórios Executivos**: Geração automática de Gráficos e CSV refinado 📊
+- **Organização de Arquivos**: Separa áudios em pastas (Humano/Máquina/Mudo) automaticamente 📂
+  
 
 ---
 
@@ -53,34 +56,45 @@ Classifica automaticamente gravações de chamadas em **6 categorias**:
        │
        ▼
 ┌─────────────────┐     ┌──────────────────┐
-│ Detecção        │────▶│ Ligação Muda     │
-│ de Silêncio     │     └──────────────────┘
-└────────┬────────┘
-         │ Tem áudio
-         ▼
-┌─────────────────┐     ┌──────────────────┐
-│ Whisper Medium  │────▶│ Transcrição      │
-│ (769M params)   │     │ "sua ligação..." │
+│ Whisper Turbo   │────▶│ Transcrição      │
+│ (Large-v3)      │     │ "sua ligação..." │
 └────────┬────────┘     └──────────────────┘
-         │
-         ▼
-┌─────────────────┐     ┌──────────────────┐
-│ RAG Search      │────▶│ Padrão Conhecido │ (40-50% dos casos)
-│ Threshold: 0.62 │     └──────────────────┘
+       │
+       ▼
+┌─────────────────┐
+│ RAG Search      │
+│ (Cache Local)   │
 └────────┬────────┘
-         │ Não encontrou (score < 0.62)
-         ▼
+       │
+       ├────▶ SCORE > 0.85? ────▶ ✅ Padrão Conhecido (PULA DIARIZAÇÃO)
+       │          (Sim)                   (Economia de tempo)
+       │ (Não)
+       ▼
 ┌─────────────────┐     ┌──────────────────┐
-│ Keywords +      │────▶│ Atend. Máquina   │
-│ Padrões         │     │ ou Operadora     │
+│ Diarização      │────▶│ Contagem Falantes│
+│ (Pyannote 3.1)  │     │ 1 = Máq / 2 = Hum│
 └────────┬────────┘     └──────────────────┘
-         │ Ainda incerto
-         ▼
+       │
+       ▼
 ┌─────────────────┐     ┌──────────────────┐
-│ Google Gemini   │────▶│ Classificação    │
-│ (com fallback   │     │ Final            │
-│ Groq/Llama3)    │     └──────────────────┘
-└─────────────────┘
+│ Google Gemini / │────▶│ Classificação    │
+│ Groq (Fallback) │     │ Final            │
+└─────────────────┘     └──────────────────┘
+```
+
+## 🏭 Processamento em Lote (Produção)
+
+Para processar milhares de arquivos usando todos os núcleos da CPU:
+
+```bash
+# Rodar na pasta padrão (amostras/gravações)
+python scripts/processamento_lote.py --workers 4
+
+# Rodar em pasta específica
+python scripts/processamento_lote.py --pasta "/caminho/para/audios"
+
+# Continuar de onde parou (Resume)
+python scripts/processamento_lote.py --resume "relatorios/resultado_lote_2026..."
 ```
 
 ---

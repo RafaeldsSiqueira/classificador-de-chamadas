@@ -38,14 +38,39 @@ def generate_report(csv_path):
     # ABA 1: DASHBOARD (Resumo Executivo)
     # ---------------------------------------------------------
     # Prepara dados agregados
-    summary = df['classificacao'].value_counts().reset_index()
-    summary.columns = ['Categoria', 'Quantidade']
-    summary['%'] = (summary['Quantidade'] / len(df)) * 100
-    summary = summary.sort_values('Quantidade', ascending=False)  # Ordena por quantidade
+    # Garante limpeza
+    df['classificacao'] = df['classificacao'].astype(str).str.strip().str.upper()
+    
+    # Define categorias padrão para garantir que todas apareçam
+    todas_categorias = pd.DataFrame({
+        'Categoria': [
+            "ATENDIMENTO HUMANO",
+            "ATENDIMENTO DE MÁQUINA",
+            "ATENDIMENTO DE PADRÃO CONHECIDO",
+            "LIGAÇÃO MUDA",
+            "CLIENTE MUDO",
+            "ANÚNCIO DE OPERADORA"
+        ]
+    })
+    
+    # Conta ocorrências
+    counts = df['classificacao'].value_counts().reset_index()
+    counts.columns = ['Categoria', 'Quantidade']
+    
+    # Merge com todas as categorias (Left Join)
+    summary = pd.merge(todas_categorias, counts, on='Categoria', how='left')
+    summary['Quantidade'] = summary['Quantidade'].fillna(0).astype(int)
+    
+    # Recalcula Porcentagem
+    total_rows = len(df)
+    summary['%'] = (summary['Quantidade'] / total_rows * 100) if total_rows > 0 else 0.0
+    
+    # Ordena: Primeiro por Quantidade (Decrescente), depois Alfabético
+    summary = summary.sort_values(by=['Quantidade', 'Categoria'], ascending=[False, True])
 
-    # Cria aba
-    summary.to_excel(writer, sheet_name='Dashboard', startrow=12, index=False)
-    worksheet_dash = writer.sheets['Dashboard']
+    # Cria aba (somente inicializa, dados serão escritos manualmente)
+    worksheet_dash = workbook.add_worksheet('Dashboard')
+    writer.sheets['Dashboard'] = worksheet_dash
     
     # Formatações
     header_format = workbook.add_format({'bold': True, 'font_size': 20, 'font_color': '#333366'})
@@ -225,13 +250,25 @@ def generate_report(csv_path):
     worksheet_data.conditional_format(f'{xls_col_letter}2:{xls_col_letter}10000', {
         'type': 'text',
         'criteria': 'containing',
-        'value': 'HUMANO',
+        'value': 'ATENDIMENTO HUMANO',
         'format': green_fmt
     })
     worksheet_data.conditional_format(f'{xls_col_letter}2:{xls_col_letter}10000', {
         'type': 'text',
         'criteria': 'containing',
-        'value': 'MÁQUINA',
+        'value': 'ATENDIMENTO DE MÁQUINA',
+        'format': red_fmt
+    })
+    worksheet_data.conditional_format(f'{xls_col_letter}2:{xls_col_letter}10000', {
+        'type': 'text',
+        'criteria': 'containing',
+        'value': 'LIGAÇÃO MUDA',
+        'format': red_fmt
+    })
+    worksheet_data.conditional_format(f'{xls_col_letter}2:{xls_col_letter}10000', {
+        'type': 'text',
+        'criteria': 'containing',
+        'value': 'ANÚNCIO DE OPERADORA',
         'format': red_fmt
     })
     worksheet_data.conditional_format(f'{xls_col_letter}2:{xls_col_letter}10000', {
@@ -266,6 +303,7 @@ def generate_report(csv_path):
 
     writer.close()
     print(f"✅ Relatório Excel gerado com sucesso: {output_xlsx}")
+    return output_xlsx
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description='Gera relatório Excel com dashboard a partir de CSV')

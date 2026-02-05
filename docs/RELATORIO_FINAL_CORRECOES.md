@@ -440,3 +440,6 @@ Implementar **Active Learning** para que o sistema aprenda automaticamente e evo
 **Data:** 28/12/2025  
 **Versão:** 1.0
 
+
+
+

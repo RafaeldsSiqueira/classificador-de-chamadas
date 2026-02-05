@@ -376,7 +376,11 @@ Responda APENAS em JSON válido:
         files = []
         
         if os.path.isdir(input_path):
-            files = [os.path.join(input_path, f) for f in os.listdir(input_path) if f.lower().endswith(('.wav', '.mp3', '.ogg'))]
+            files = []
+            for root, dirs, filenames in os.walk(input_path):
+                for f in filenames:
+                    if f.lower().endswith(('.wav', '.mp3', '.ogg', '.m4a')):
+                        files.append(os.path.join(root, f))
         else:
             files = [input_path]
 
@@ -462,10 +466,11 @@ Responda APENAS em JSON válido:
             print(f"{cat}: {count}")
 
         # Gera Dashboard Excel automaticamente
+        excel_path = None
         try:
             from generate_report import generate_report
             print("\n📊 Gerando dashboard Excel...")
-            generate_report(output_csv)
+            excel_path = generate_report(output_csv)
         except Exception as e:
             print(f"⚠️  Aviso: Não foi possível gerar dashboard Excel: {e}")
             print("   (O CSV foi salvo normalmente)")
@@ -475,6 +480,22 @@ Responda APENAS em JSON válido:
             # Cria pasta de arquivos organizados no mesmo nível do relatorio
             base_organized_dir = os.path.join(output_dir, "arquivos_organizados")
             self.organize_files(results, base_organized_dir)
+            
+            # Copia os relatórios para dentro da pasta organizada (Pedido do usuário)
+            print("   📑 Copiando relatórios para a pasta organizada...")
+            try:
+                import shutil
+                # Copia CSV
+                csv_filename = os.path.basename(output_csv)
+                shutil.copy2(output_csv, os.path.join(base_organized_dir, csv_filename))
+                
+                # Copia Excel (se foi gerado)
+                if excel_path and os.path.exists(excel_path):
+                    xlsx_filename = os.path.basename(excel_path)
+                    shutil.copy2(excel_path, os.path.join(base_organized_dir, xlsx_filename))
+                    print(f"   ✅ Relatórios copiados para: {base_organized_dir}")
+            except Exception as e:
+                print(f"   ⚠️ Falha ao copiar relatórios para pasta organizada: {e}")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Classificador Inteligente com LLM")

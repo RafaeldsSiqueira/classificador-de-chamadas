@@ -2,12 +2,23 @@
 
 Este diretório contém toda a documentação técnica e estratégica do projeto **Classificador de Chamadas Híbrido**.
 
-## 🚀 Documentação Principal
-*   **[DOCUMENTATION_V2_MAIN.md](DOCUMENTATION_V2_MAIN.md)**: 
-    *   **Manual Oficial do Sistema (v2.0).**
-    *   Explica a arquitetura híbrida, instalação e dependências.
-    *   **Novo:** Detalhes sobre **Few-Shot RAG**, Análise de Metadados (Sinal) e **Manutenção da Base de Conhecimento**.
-    *   Filtros de Sinal e Integração com Excel.
+## 🚀 Documentação Principal (v3.0 - Atual)
+
+*   **[DOCUMENTATION.md](DOCUMENTATION.md)**: 
+    *   **Manual Oficial do Sistema (v3.0) ✅ ATUAL**
+    *   Documentação técnica completa com todas as melhorias v3.0
+    *   Whisper Medium, Validação Cruzada, Dicionário de Operadoras
+    *   Última atualização: 28/12/2024
+
+*   **README.md** (raiz do projeto):
+    *   Quick start e visão geral
+    *   Instalação e uso rápido
+    *   Última atualização: 28/12/2024
+
+*   **[ANALISE_DOCUMENTACAO_ATUAL.md](ANALISE_DOCUMENTACAO_ATUAL.md)**:
+    *   Análise das documentações válidas e duplicadas
+    *   O que está implementado vs documentado
+    *   Última atualização: 28/12/2024
 
 ## 💼 Estratégia e Negócio
 *   **[BUSINESS_STRATEGY.md](BUSINESS_STRATEGY.md)**: 
@@ -22,16 +33,30 @@ Este diretório contém toda a documentação técnica e estratégica do projeto
     *   Detalhes específicos sobre a integração com a IA (Google Gemini), prompts utilizados e lógica de retry.
 
 ## 🗃️ Planejamento e Histórico
+
+*   **[RELATORIO_FINAL_CORRECOES.md](RELATORIO_FINAL_CORRECOES.md)**: 
+    *   Histórico completo de correções e melhorias
+    *   Testes comparativos e métricas
+
 *   **[TASK_TRACKER.md](TASK_TRACKER.md)**: 
-    *   Checklist original das tarefas de desenvolvimento. Útil para ver o que foi entregue vs. planejado.
-*   **[IMPLEMENTATION_PLAN_ARCHIVED.md](IMPLEMENTATION_PLAN_ARCHIVED.md)**: 
-    *   Plano de implementação inicial (Arquivado). Mostra a visão técnica do começo do projeto.
+    *   Checklist original das tarefas de desenvolvimento
+
+*   **[PLANO_MELHORIAS_OPEN_SOURCE_V4.md](PLANO_MELHORIAS_OPEN_SOURCE_V4.md)**: 
+    *   ✨ NOVO: Plano detalhado de melhorias open source para v4.0
+    *   Logging estruturado, Sentence Transformers, MLflow, Docker
+    *   Status: Proposta para análise futura
+
 *   **[MELHORIAS_FUTURAS.md](MELHORIAS_FUTURAS.md)**: 
-    *   Lista de sugestões e features desejadas para versões futuras (v3.0+).
+    *   Lista de sugestões e features desejadas
+
+*   **[IMPLEMENTATION_PLAN_ARCHIVED.md](IMPLEMENTATION_PLAN_ARCHIVED.md)**: 
+    *   Plano de implementação inicial (Arquivado)
+
 *   **[DOCUMENTATION_V1_LEGACY.md](DOCUMENTATION_V1_LEGACY.md)**: 
-    *   Versão anterior da documentação (v1.0). Mantida para histórico.
-*   **[DOCUMENTATION_UPDATES.txt](DOCUMENTATION_UPDATES.txt)**: 
-    *   Log rápido de atualizações textuais.
+    *   ⚠️ Versão antiga (v1.0) - Considerar arquivar
+
+*   **[DOCUMENTATION_V2_MAIN.md](DOCUMENTATION_V2_MAIN.md)**: 
+    *   ⚠️ Versão antiga (v2.0) - Considerar arquivar
 
 ---
-*Gerado automaticamente em: 2025-12-21*
+*Última atualização: 28/12/2024*
