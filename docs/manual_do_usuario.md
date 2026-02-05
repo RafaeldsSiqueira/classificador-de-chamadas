@@ -114,3 +114,13 @@ Se você desconfia que na pasta `Audio de atendimento de padrão conhecido` tem 
 python scripts/limpar_padroes_humanos.py padrao983
 ```
 *(Substitua `padrao983` pelo nome da pasta que você quer auditar)*.
+
+### 5. Recuperação de Chaves em Outro PC
+> **Segurança:** As chaves API não estão visíveis no GitHub, mas enviamos um "cofre" criptografado.
+
+Se você baixar este projeto em outro computador, rode:
+```bash
+./scripts/liberar_chaves.sh
+```
+Isso perguntará a senha e restaurará o arquivo `.env` com suas chaves.
+*Senha Padrão:* `meu_classificador_recuperar_2026`
