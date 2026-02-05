@@ -83,6 +83,9 @@ class CallClassifier:
             # Validação Rodada 4 (02/02/2026): Auditoria manual de cliente mudo
             "abertura",                        # Alucinação em ruído de conexão
             "boa noite",                       # Alucinação em ruído de conexão
+            # Validação (05/02/2026): Pedido do usuário
+            "tchau, tchau.  tchau...",
+            "tchau, tchau.",
         ]
         
         # Tenta carregar padrões automaticamente padrão
@@ -116,24 +119,36 @@ class CallClassifier:
             if h in text_lower:
                 return True
                 
-        # 2. Filtro por Match Exato ou Quase Exato (Para palavras comuns)
-        # Só deleta se o texto for APENAS isso (ou muito curto)
-        exact_hallucinations = [
+        # 2. Filtro por Match Exato ou Quase Exato 
+        # Combinamos a lista da classe + lista local
+        exact_hallucinations = set([
             "obrigado", "tchau", "amém", "hello", "bye", "vii", "viii", "bor", "endesa", "abertura", "boa noite"
-        ]
+        ])
+        # Adiciona os da classe também
+        for h in self.hallucinations:
+            exact_hallucinations.add(h.lower().strip())
         
-        # Normaliza apenas pontuação básica
+        # Normaliza pontuação básica e ELLIPSIS
         import re
-        text_clean = re.sub(r'[.,!?]', '', text_lower).strip()
+        text_clean = re.sub(r'[.,!?…]', '', text_lower).strip()
         
+        # Check direto
         if text_clean in exact_hallucinations:
             return True
             
         # Verifica combinações curtas (ex: "Obrigado. Tchau.")
-        if len(text_clean.split()) <= 3:
+        if len(text_clean.split()) <= 4:  # Aumentado para 4 palavras para pegar 'tchau tchau tchau'
              for h in exact_hallucinations:
-                 if h in text_clean:
+                 if h == text_clean: # Match exato da frase limpa
                      return True
+                 if len(h.split()) == 1 and h in text_clean.split(): # Palavra isolada na frase curta
+                      # Ex: 'tchau' in ['tchau', 'tchau']
+                      return True
+        
+        # Verifica se o texto original (lower) é exatamente igual a algum padrão complexo
+        for h in self.hallucinations:
+             if h.lower().strip() == text_lower:
+                 return True
 
         return False
 

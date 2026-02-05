@@ -8,7 +8,7 @@ import signal
 import argparse
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import multiprocessing
-import refinar_relatorio  # Importa o gerador de relatórios
+
 
 
 # Adiciona src ao path
@@ -62,6 +62,7 @@ def main():
     parser.add_argument("--pasta", default="/home/rafael/meu_classificador/amostras/gravações", help="Pasta com os áudios")
     parser.add_argument("--resume", type=str, help="Arquivo CSV para continuar o processamento")
     parser.add_argument("--workers", type=int, default=3, help="Número de processos paralelos (Padrão: 3)")
+    parser.add_argument("--organize", action="store_true", help="Organizar arquivos em pastas separadas por classificação")
     args = parser.parse_args()
 
     input_dir = args.pasta
@@ -180,10 +181,58 @@ def main():
         
         # Gerar Relatórios Finais Automaticamente
         print("\n📊 Gerando Relatórios Executive...")
+        xlsx_path = None
         try:
-            refinar_relatorio.main()
+            from generate_report import generate_report
+            xlsx_path = generate_report(output_file)
+            print(f"✅ Arquivo Excel gerado: {xlsx_path}")
         except Exception as e:
             print(f"⚠️ Erro ao gerar relatórios finais: {e}")
+
+        # Organizar Arquivos (Se solicitado)
+        if args.organize:
+            print(f"\n📂 Organizando arquivos conforme solicitado...")
+            output_dir = os.path.dirname(output_file)
+            base_organized_dir = os.path.join(output_dir, f"arquivos_classificados_{timestamp}")
+            
+            try:
+                import shutil
+                if not os.path.exists(base_organized_dir):
+                    os.makedirs(base_organized_dir)
+                
+                count_org = 0
+                for row in results:
+                    f_path = row.get('arquivo_full_path') or row.get('caminho_completo')
+                    cat = row.get('classificacao', 'ERRO')
+                    
+                    if f_path and os.path.exists(f_path):
+                        # Normaliza pasta
+                        folder_name = cat.strip()
+                        for char in ["/", "\\", ":", "*", "?", "\"", "<", ">", "|"]:
+                            folder_name = folder_name.replace(char, "_")
+                        
+                        target_dir = os.path.join(base_organized_dir, folder_name)
+                        if not os.path.exists(target_dir):
+                            os.makedirs(target_dir)
+                            
+                        try:
+                            shutil.copy2(f_path, os.path.join(target_dir, os.path.basename(f_path)))
+                            count_org += 1
+                        except Exception as e:
+                            print(f"   ⚠️ Falha ao copiar {os.path.basename(f_path)}: {e}")
+                
+                print(f"✅ {count_org} arquivos organizados em: {base_organized_dir}")
+                
+                # Copia relatórios para dentro também
+                try:
+                    shutil.copy2(output_file, os.path.join(base_organized_dir, os.path.basename(output_file)))
+                    if xlsx_path and os.path.exists(xlsx_path):
+                        shutil.copy2(xlsx_path, os.path.join(base_organized_dir, os.path.basename(xlsx_path)))
+                except:
+                    pass
+                    
+            except Exception as e:
+                print(f"❌ Erro fatal na organização: {e}")
 
 
 if __name__ == "__main__":

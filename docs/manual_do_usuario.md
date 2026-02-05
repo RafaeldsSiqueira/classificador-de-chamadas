@@ -82,9 +82,9 @@ python main.py /caminho/dos/audios --organize
 > **Use para:** Grandes volumes (900+ arquivos), alta velocidade.
 Este script usa processamento paralelo (vários arquivos ao mesmo tempo) e permite **retomar** se falhar.
 ```bash
-python scripts/processamento_lote.py --pasta /caminho/dos/audios --workers 4
+python scripts/processamento_lote.py --pasta /caminho/dos/audios --workers 4 --organize
 ```
-*   **Automático?**: Não. Você precisa escolher usar este script quando tiver muitos arquivos. O `main.py` não troca para este modo sozinho.
+*   **Automático?**: Não. Use `--organize` se quiser separar os arquivos em pastas. Se não usar, ele apenas gera o relatório CSV/Excel (mais rápido).
 
 ### 3. Manutenção do RAG (`scripts/reconstruir_rag.py`)
 > **Use para:** Atualizar a memória do sistema quando receber novos exemplos de anúncios de operadora.
