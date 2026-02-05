@@ -124,3 +124,22 @@ Se você baixar este projeto em outro computador, rode:
 ```
 Isso perguntará a senha e restaurará o arquivo `.env` com suas chaves.
 *Senha Padrão:* `meu_classificador_recuperar_2026`
+
+### 6. O Ciclo de Melhoria Contínua (Ouro) 💎
+> **Frequência:** Semanal
+> **Objetivo:** Ensinar o sistema a reconhecer novas vozes de operadoras.
+
+O sistema não sabe tudo. Padrões novos surgem. **Os áudios mais valiosos são aqueles que ele ERROU ou ficou em dúvida.**
+
+**O Processo:**
+
+1.  **Auditoria:** Olhe o relatório da semana e filtre por:
+    *   Arquivos "ATENDIMENTO HUMANO" muito curtos (< 4s).
+    *   Classificações duvidosas.
+2.  **Garimpo:** Escute alguns. Achou uma nova voz de operadora ("Sua chamada está sendo encaminhada...")?
+3.  **Captura:**
+    *   Copie esse arquivo para: `Audio de atendimento de padrão conhecido/nova_voz_tal/`
+4.  **Treino:**
+    *   Rode: `python scripts/reconstruir_rag.py`
+
+Pronto! Na próxima, ele acerta. É assim que o sistema fica imbatível.
