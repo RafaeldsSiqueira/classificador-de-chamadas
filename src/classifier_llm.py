@@ -126,6 +126,8 @@ Responda APENAS em JSON válido:
         # Categorias que já consideramos finais e não precisam de LLM
         # Verifica de forma case-insensitive (classificação pode estar normalizada em minúsculas)
         classification_upper = result.get("classificacao", "").upper()
+        
+        # Lista de categorias que geralmente não precisam de LLM
         skip_keywords = [
             "LIGAÇÃO MUDA", 
             "LIGACAO MUDA",
@@ -135,7 +137,7 @@ Responda APENAS em JSON válido:
             "ANUNCIO DE OPERADORA",
             "ATENDIMENTO DE PADRÃO CONHECIDO",
             "ATENDIMENTO DE PADRAO CONHECIDO",
-            "PADRÃO CONHECIDO",  # Versão curta também
+            "PADRÃO CONHECIDO",
             "PADRAO CONHECIDO",
             "CLIENTE MUDO",
             "FALHA DE SINAL",
@@ -146,6 +148,64 @@ Responda APENAS em JSON válido:
         # Verifica se a classificação contém alguma das palavras-chave
         should_skip = any(keyword in classification_upper for keyword in skip_keywords)
         
+        # CORREÇÃO PÓS-ANÁLISE (User Feedback):
+        # Se foi classificado como "LIGAÇÃO MUDA" mas tem texto de caixa postal,
+        # O sistema original (baseado em RMS/Zero Crossing) pode ter achado que era mudo,
+        # mas o Whisper transcreveu algo. Nesse caso, NÃO devemos pular.
+        # Devemos forçar uma reanálise ou correção direta.
+        transcricao_lower = result.get("transcricao", "").lower().strip()
+        
+        keywords_caixa_postal = [
+            "deixe sua mensagem", 
+            "deixe a sua mensagem",
+            "após o sinal", 
+            "apos o sinal", 
+            "enviar uma mensagem",
+            "gravar um recado", 
+            "caixa postal",
+            "cobrada após o bip",
+            "recado",
+            "mensagem de voz"
+        ]
+        
+        has_voicemail_text = any(k in transcricao_lower for k in keywords_caixa_postal)
+        
+        if "LIGAÇÃO MUDA" in classification_upper and has_voicemail_text:
+            print(f"   ⚠️ CORREÇÃO: 'Ligação Muda' com texto de caixa postal detectado. Forçando reclassificação.")
+            # Força mudança direta para poupar LLM (regra determinística)
+            result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
+            result["detalhes"] += " [Auto-Correction: Texto de Caixa Postal em 'Ligação Muda']"
+            return self.normalize_result(result)
+
+        # Regra para evitar falso positivo de HUMANO em URA específica (Feedback da IA Review)
+        # "olá se você disser seu nome" -> MÁQUINA
+        ura_phrases = [
+            "olá se você disser seu nome",
+            "ola se voce disser seu nome",
+            "não sei dizer seu nome",
+            "nao sei dizer seu nome",
+             "se você disser seu nome"
+        ]
+        is_ura_falsa = any(phrase in transcricao_lower for phrase in ura_phrases)
+
+        if is_ura_falsa:
+             print(f"   ⚠️ CORREÇÃO: Padrão URA 'Disser seu nome' detectado. Forçando MÁQUINA.")
+             result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
+             result["detalhes"] += " [Auto-Correction: URA 'Disser seu nome' conhecida]"
+             return self.normalize_result(result)
+
+        # Regra solicitada: "beleza" -> MÁQUINA
+        # Geralmente é um bot que fala "Beleza" e desliga ou espera interação.
+        # Para evitar falsos positivos em diálogos reais ("Tudo beleza?"),
+        # vamos restringir a frases curtas ou exatas.
+        clean_text = transcricao_lower.replace(".", "").replace(",", "").replace("!", "").strip()
+        if clean_text == "beleza" or clean_text == "beleza hoje" or clean_text == "beleza pura":
+             print(f"   ⚠️ CORREÇÃO: Padrão 'Beleza' detectado. Forçando MÁQUINA.")
+             result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
+             result["detalhes"] += " [Auto-Correction: Bot 'Beleza' identificado]"
+             return self.normalize_result(result)
+
+
         # Também verifica se foi classificado pelo RAG (detecta nos detalhes)
         detalhes_upper = result.get("detalhes", "").upper()
         if "RAG SEMANTIC MATCH" in detalhes_upper or "RAG HIT" in detalhes_upper:

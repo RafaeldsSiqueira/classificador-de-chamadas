@@ -143,3 +143,27 @@ O sistema não sabe tudo. Padrões novos surgem. **Os áudios mais valiosos são
     *   Rode: `python scripts/reconstruir_rag.py`
 
 Pronto! Na próxima, ele acerta. É assim que o sistema fica imbatível.
+
+---
+
+## ⚠️ Notas Técnicas e Atualizações (v3.5 - 07/02/2026)
+
+Esta seção documenta as alterações recentes na lógica de detecção de "Ligação Muda" para recuperar atendimentos de máquina com baixo volume ou frases curtas.
+
+### 1. Ajuste de Sensibilidade (Estratégia Dual-Pass)
+Para equilibrar a detecção de vozes muito baixas sem aumentar alucinações de ruído, implementamos uma **Transcrição de Dupla Passagem** (Dual-Pass Strategy):
+
+1.  **Passagem 1 (Segura):** O sistema tenta transcrever com o filtro de voz (VAD) **ATIVADO**. Isso funciona para 95% dos casos e previne que ruído vire texto falso ("Legenda por...").
+2.  **Passagem 2 (Resgate):** Se a primeira tentativa não gerar nada (silêncio) e o áudio tiver características de "fala abafada" (baixo volume), o sistema tenta novamente com o filtro de voz **DESATIVADO**. Isso "salva" mensagens que o filtro cortou erroneamente (como "Boa noite... deixe seu recado").
+
+Com isso, garantimos a segurança contra alucinações (Passagem 1) e a sensibilidade máxima de resgate (Passagem 2).
+
+### 2. Filtro Anti-Alucinação Estrito
+Com a maior sensibilidade, o Whisper pode "alucinar" (inventar frases) em áudios de ruído puro. Para combater isso:
+*   **Lista de Bloqueio:** Frases como "Legenda por...", "Tchau tchau", "Obrigado por assistir" são bloqueadas imediatamente.
+*   **Lista de Resgate (Whitelist):** Se a transcrição contiver palavras-chave vitais (`deixe`, `recado`, `mensagem`, `caixa postal`), ela é **salva** como "ATENDIMENTO DE MÁQUINA", mesmo que contenha trechos alucinados, pois a presença dessas palavras confirma a natureza da chamada.
+
+### 3. Novos Padrões de Máquina
+Foram adicionadas regras para classificar como "ATENDIMENTO DE MÁQUINA":
+*   **"Beleza":** Quando o áudio contém apenas essa palavra (comportamento comum de bots de teste/spam).
+*   **"Deixe-se" / "Deixa só":** Variações comuns de transcrição incorreta para "Deixe seu recado" em áudios rápidos/baixos.

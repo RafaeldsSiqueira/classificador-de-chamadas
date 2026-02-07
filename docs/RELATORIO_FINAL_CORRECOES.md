@@ -438,7 +438,22 @@ Implementar **Active Learning** para que o sistema aprenda automaticamente e evo
 **Relatório Gerado por:** Assistant (Claude Sonnet 4.5)  
 **Revisado por:** Rafael  
 **Data:** 28/12/2025  
-**Versão:** 1.0
+**Versão:** 1.1
+
+---
+
+## 📅 ATUALIZAÇÃO CRÍTICA (07/02/2026) - Correção de Voicemail Fraco
+
+**Problema:** Mensagens de caixa postal muito baixas/rápidas ("Deixe-se...", "Deixa só") eram classificadas como **LIGAÇÃO MUDA**.
+**Solução:** Implementada estratégia **Dual-Pass Transcription**:
+1.  **Passagem 1 (Segura):** VAD Habilitado (Evita alucinações).
+2.  **Passagem 2 (Resgate):** VAD Desabilitado (Somente se Passagem 1 = Silêncio + RMS Baixo).
+
+**Arquivos Validamos:**
+- `1768813443`: Resgatado de Mudo para Máquina ("deixe-se")
+- `1768782835`: Resgatado de Mudo para Máquina ("deixa só")
+
+**Documentação Completa:** Veja `docs/CORRECAO_RESGATE_VOICEMAIL_FRACO.md`
 
 
 

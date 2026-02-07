@@ -103,21 +103,37 @@ class CallClassifier:
         text_lower = text.lower().strip()
         
         # 1. Filtro por Substring (Para frases longas/específicas)
-        # Se aparecer isso em qualquer lugar, é lixo.
+        # PRIORIDADE MÁXIMA: Se aparecer isso, é alucinação, independente do resto.
         substring_hallucinations = [
-             "amara.org", "legendas pela comunidade", "legendas por", "legenda por", 
+             "amara.org", "legendas pela comunidade", "legendas por", "legenda por", "legenda",
              "dê um like", "inscreva-se", "copyright", "oscar gaming",
-             "sous-titres", "subtitles", "mbc", "bip", "beep",
+             "sous-titres", "subtitles", "mbc", 
              "bees", "thanks for watching", "transcrição e legendas",
              "pedro negri", "se inscreva no canal", "a cidade no brasil",
              "obrigado por assistir", "sinscreva", "legendado por",
              "adriana zanotto", "sônia ruberti", "pedro ribeiro carvalho",
-             "extensão 558", "deixe a sua mente", "deixa-se", "grave-se o rick"
+             "extensão 558", "grave-se o rick", "projeto caminhos"
         ]
         
         for h in substring_hallucinations:
             if h in text_lower:
                 return True
+
+        # SALVA-VIDAS DE VOICEMAIL (CRÍTICO):
+        # Se contiver palavras-chave de caixa postal, e NÃO for uma alucinação forte acima,
+        # então salvamos (NUNCA é alucinação).
+        voicemail_whitelist = [
+            "deixe", "recado", "mensagem", "caixa postal", 
+            "sinal", "bip", "beep", "encaminhada", "gravada", 
+            "atender", "ligação", "momento", "tente novamente",
+            "voice", "mail", "mind", "mente",
+            "deixe-se", "deixa-se", "deixa so", "deixa só", "deixa-so", "deixas"
+        ]
+        
+        # Verifica palavras inteiras ou substrings relevantes
+        for kw in voicemail_whitelist:
+            if kw in text_lower:
+                return False
                 
         # 2. Filtro por Match Exato ou Quase Exato 
         # Combinamos a lista da classe + lista local
@@ -155,27 +171,6 @@ class CallClassifier:
 
 
     def extract_classification_from_rag_match(self, rag_match, transcription=""):
-        """
-        Extrai classificação específica de um match RAG.
-        Analisa o texto do padrão para determinar o tipo específico.
-        
-        Returns:
-            tuple: (classificacao_especifica, confianca_tipo)
-        """
-        if not rag_match:
-            return ("ATENDIMENTO DE MÁQUINA", "MEDIA")
-            
-        padrao = rag_match.get("padrao", "").lower()
-        texto_padrao = rag_match.get("texto", "").lower()
-        
-        # Palavras-chave para identificar tipos
-        if "operadora" in padrao or "operadora" in texto_padrao or "inexistente" in texto_padrao:
-            return ("ANÚNCIO DE OPERADORA", "ALTA")
-        elif "caixa postal" in texto_padrao or "recado" in texto_padrao or "encaminhada" in texto_padrao:
-            return ("ATENDIMENTO DE MÁQUINA", "ALTA")
-            
-        # Default
-        return ("ATENDIMENTO DE PADRÃO CONHECIDO", "ALTA")
         """
         Extrai classificação específica de um match RAG.
         Analisa o texto do padrão para determinar o tipo específico.
@@ -393,7 +388,7 @@ class CallClassifier:
             
         return False, 0.0
 
-    def transcribe(self, file_path):
+    def transcribe(self, file_path, use_vad=True):
         import webrtcvad
         
         try:
@@ -422,8 +417,9 @@ class CallClassifier:
             if total_frames > 10:
                 ratio = voiced_frames / total_frames
                 if ratio < 0.005: # < 0.5% de voz
-                    # print(f"DEBUG VAD: Sem voz detec ({ratio:.1%}), skip Whisper.")
-                    return ""
+                    # print(f"DEBUG VAD: Sem voz detec ({ratio:.1%}), mas SEGUINDO para Whisper (Rescue Mode).")
+                    # return ""  <-- DESABILITADO PARA RESGATE DE VOICEMAIL BAIXO
+                    pass
         except Exception:
             pass # Falha silenciosa no VAD, segue pro Whisper normal
 
@@ -439,9 +435,11 @@ class CallClassifier:
             beam_size=10,
             temperature=0.0,
             condition_on_previous_text=False,
-            no_speech_threshold=0.6,
+            no_speech_threshold=0.95, # Mais permissivo (antes 0.6)
             compression_ratio_threshold=2.4,
-            log_prob_threshold=-1.0
+            log_prob_threshold=-1.0,
+            vad_filter=use_vad,
+            vad_parameters=dict(min_silence_duration_ms=500) if use_vad else None
         )
         text = " ".join([s.text for s in segments]).strip().lower()
         
@@ -481,22 +479,65 @@ class CallClassifier:
         # Verifica se realmente não tem áudio (RMS muito baixo)
         # Threshold ajustado: RMS < 0.01 para considerar sem áudio útil
         if rms_val < 0.01:
-            # Silêncio absoluto ou ruído mínimo - LIGAÇÃO MUDA
-            if rms_val < 0.002:
-                result["classificacao"] = "LIGAÇÃO MUDA"
-                result["metodo"] = "Regra"
-                result["origem_conhecida"] = False
-                result["candidato_rag"] = True
-                result["detalhes"] = f"Silêncio Técnico (Sem áudio) - RMS: {rms_val:.5f}"
+            # Silêncio absoluto ou ruído mínimo
+            # Mas antes de marcar como LIGAÇÃO MUDA, vamos tentar transcrever se houver o mínimo de sinal
+            # Voicemail muitas vezes tem volume baixo
+            classification = "LIGAÇÃO MUDA"
+            detalhes = f"Silêncio Técnico (Sem áudio) - RMS: {rms_val:.5f}"
+            force_machine = False
+            
+            if rms_val > 0.001: # Reduzi threshold para tentar pegar sussurros de linha
+                # Tenta transcrever para salvar Voicemail Baixo
+                try:
+                    # 1. Tentativa Padrão (VAD Ativado) - Evita alucinações e ruído
+                    text_low = self.transcribe(file_path, use_vad=True)
+                    
+                    # 2. Tentativa de Resgate (Mode Rescue) - Se VAD filtrou tudo
+                    if not text_low:
+                         # print("   ⚠️  VAD filtrou tudo. Tentando resgate sem VAD...")
+                         text_low = self.transcribe(file_path, use_vad=False)
+
+                    if text_low:
+                        # Verifica keywords de resgate
+                        voicemail_keywords = [
+                            "deixe", "recado", "mensagem", "caixa postal", 
+                            "sinal", "bip", "beep", "encaminhada", "gravada", 
+                            "atender", "ligação", "momento", "tente novamente",
+                            "voice", "mail", "deixe-se", "deixa-se", 
+                            "deixa so", "deixa só", "deixas"
+                        ]
+                        is_voicemail = any(kw in text_low.lower() for kw in voicemail_keywords)
+                        
+                        if is_voicemail:
+                            print(f"   🎙️  Voicemail RESGATADO em baixo volume (RMS: {rms_val:.5f}): '{text_low}'")
+                            classification = "ATENDIMENTO DE MÁQUINA"
+                            detalhes = f"Voicemail de baixo volume detectado - RMS: {rms_val:.5f}"
+                            force_machine = True
+                            result["transcricao"] = text_low
+                except Exception as e:
+                    print(f"Erro ao transcrever baixo volume: {e}")
+
+            if not force_machine:
+                if rms_val < 0.002:
+                    result["classificacao"] = "LIGAÇÃO MUDA"
+                    result["metodo"] = "Regra"
+                    result["origem_conhecida"] = False
+                    result["candidato_rag"] = True
+                    result["detalhes"] = f"Silêncio Técnico (Sem áudio) - RMS: {rms_val:.5f}"
+                else:
+                    # RMS muito baixo (0.002-0.01) - também é ligação muda se não salvou acima
+                    result["classificacao"] = "LIGAÇÃO MUDA"
+                    result["metodo"] = "Regra"
+                    result["origem_conhecida"] = False
+                    result["candidato_rag"] = True
+                    result["detalhes"] = f"Áudio mínimo/ruído (Sem fala inteligível) - RMS: {rms_val:.5f} - Dur: {duration:.1f}s"
+                return self.normalize_result(result)
             else:
-                # RMS muito baixo (0.002-0.01) - também é ligação muda
-                # Pode ter ruído mínimo mas não áudio útil
-                result["classificacao"] = "LIGAÇÃO MUDA"
-                result["metodo"] = "Regra"
-                result["origem_conhecida"] = False
-                result["candidato_rag"] = True
-                result["detalhes"] = f"Áudio mínimo/ruído (Sem fala) - RMS: {rms_val:.5f} - Dur: {duration:.1f}s"
-            return self.normalize_result(result)
+                 # Se foi resgatado como máquina, deixa seguir o fluxo ou retorna direto
+                 result["classificacao"] = classification
+                 result["detalhes"] = detalhes
+                 result["metodo"] = "Heurística (Resgate Low RMS)"
+                 return self.normalize_result(result)
         
         if is_silence:
             # NOVA LÓGICA DE DURAÇÃO E RMS (Refinada v3.0)
@@ -542,7 +583,7 @@ class CallClassifier:
             beep_details = f"Beep detectado: {freq:.1f}Hz"
 
         # 3. Transcrever - SEMPRE transcreve, independente do RMS
-        text = self.transcribe(file_path)
+        text = self.transcribe(file_path, use_vad=True)
         result["transcricao"] = text
         result["transcricao_original"] = text # Mantém original para auditoria mesmo se filtrado
         
