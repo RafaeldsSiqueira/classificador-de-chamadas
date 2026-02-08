@@ -564,10 +564,10 @@ clf = SmartCallClassifier()  # Vai baixar medium automaticamente
 - [ ] API REST
 
 ### Média Prioridade:
-- [ ] Paralelismo (multiprocessing)
 - [ ] Cache de transcrições persistente
 - [ ] Cross-validation automática
 - [ ] Monitoramento de drift
+- [ ] Sentence Transformers (embeddings locais)
 
 ### Baixa Prioridade:
 - [ ] Suporte a outros idiomas
@@ -577,6 +577,24 @@ clf = SmartCallClassifier()  # Vai baixar medium automaticamente
 ---
 
 ## 📝 Changelog
+
+### v3.3 (08/02/2026)
+- ⚡ **Processamento Paralelo**: Multiprocessing com N-1 workers automáticos
+- 🔧 **Fork Optimization**: Inicialização 3x mais rápida (Linux)
+- 🔑 **API Key Propagation**: LLM funciona em workers paralelos
+- 🧠 **RAG Near-Miss Logic**: Dupla checagem LLM para scores 0.45-0.62
+- 📊 **Performance**: 4-6x speedup (28 arquivos em 295s vs 18min)
+- 📚 **Documentação**: Reorganização completa (business/, planning/, archive/)
+
+### v3.2 (Janeiro 2026)
+- 🔍 **Dual-Pass Transcription**: Resgate de voicemails fracos (VAD adaptativo)
+- 🎯 **Keyword Validation**: Filtro de alucinações em resgate VAD-off
+- 📈 **Recuperação 100%**: Voicemails "Deixe..." corretamente classificados
+
+### v3.1 (Janeiro 2026)
+- 🐛 **Bug Fix**: RAG metadata preservado em `normalize_result()`
+- 📊 **RAG Rebuild**: Script de reconstrução com 23 padrões iniciais
+- 🔧 **Dashboard Fix**: Correção de assinatura em `generate_report()`
 
 ### v3.0 (28/12/2024)
 - ✨ Upgrade Whisper small → medium
