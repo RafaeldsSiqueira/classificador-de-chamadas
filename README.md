@@ -394,6 +394,36 @@ Contribuições são bem-vindas! Por favor:
 - Redução de falsos positivos em casos borderline RAG
 - LLM analisa automaticamente scores próximos ao threshold
 
+### v3.2 (31/01/2026) - Dual-Pass Transcription + Whisper Large-v3-Turbo
+
+✨ **Novidades:**
+- Sistema Dual-Pass para áudios fracos (VAD desligado em segunda tentativa)
+- Upgrade Whisper medium → **large-v3-turbo** (3x mais rápido)
+- Validação cruzada de keywords em resgate de voicemail
+- Filtro anti-alucinação expandido
+
+🐛 **Correções Críticas:**
+- Voicemails fracos agora detectados (resolvido problema de 4 áudios críticos)
+- Alucinações mistas bloqueadas (ex: "Obrigado" + nonsense)
+- RMS adaptativo para detecção de voicemail fraco
+
+📊 **Performance:**
+- Velocidade: 3x mais rápido que medium
+- Taxa de resgate: 4/4 voicemails fracos recuperados (100%)
+
+### v3.1 (15/01/2026) - Padrões Expandidos + RAG Threshold
+
+✨ **Novidades:**
+- Padrões de operadoras: 60 → **227+ padrões** (ANATEL)
+- 10 categorias: voicemail, bloqueio, falha_rede, fora_de_area, etc
+- 65+ padrões específicos de voicemail
+- RAG threshold: 0.60 → **0.62** (menos falsos positivos)
+
+🔧 **Melhorias:**
+- Detecção de anúncios de operadora (SIP antes do 200 OK)
+- Classificação granular (bloqueio vs falha de rede)
+- Normalização de texto para RAG (corrige erros de transcrição)
+
 ### v3.0 (28/12/2024) - Whisper Medium + Validação
 
 ✨ **Novidades:**
