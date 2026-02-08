@@ -21,6 +21,12 @@ Este diretório contém toda a documentação técnica e estratégica do projeto
     *   Exemplos de código, parâmetros, tipos de retorno
     *   Última atualização: 08/02/2026
 
+*   **[SCRIPTS_REFERENCE.md](SCRIPTS_REFERENCE.md)** 🛠️
+    *   **Referência Completa de Scripts Utilitários**
+    *   11 scripts documentados: processamento_lote, reconstruir_rag, ai_reviewer, limpar_padroes_humanos, etc.
+    *   Quando usar, argumentos, exemplos, workflows recomendados
+    *   Última atualização: 08/02/2026
+
 *   **[manual_do_usuario.md](manual_do_usuario.md)** 👤
     *   **Manual do Usuário Final**
     *   Glossário de colunas CSV/Excel

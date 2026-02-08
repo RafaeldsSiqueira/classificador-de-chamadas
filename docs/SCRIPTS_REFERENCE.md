@@ -1,0 +1,332 @@
+# 🛠️ Scripts Reference - v3.3
+
+Este documento descreve todos os scripts utilitários disponíveis em `scripts/` e quando utilizá-los.
+
+---
+
+## 📊 Scripts de Processamento
+
+### 1. `processamento_lote.py` ⭐ **PRINCIPAL**
+
+**Propósito:** Processamento paralelo de múltiplos áudios (modo recomendado para produção)
+
+**Quando usar:**
+- Processar lotes de 10+ gravações
+- Produção (6-10x mais rápido que serial)
+- Relatórios completos com organização automática
+
+**Uso básico:**
+```bash
+# Processamento automático (N-1 workers)
+python scripts/processamento_lote.py --pasta "/caminho/para/audios"
+
+# Com número específico de workers
+python scripts/processamento_lote.py --pasta "/caminho/para/audios" --workers 4
+
+# Retomar processamento interrompido
+python scripts/processamento_lote.py --resume "relatorios/resultado_lote_2026..."
+```
+
+**Argumentos:**
+- `--pasta`: Pasta com áudios para processar
+- `--workers`: Número de processos paralelos (default: N-1 CPUs)
+- `--output`: Nome personalizado do relatório CSV
+- `--organize`: Organiza áudios em pastas por classificação
+- `--resume`: Retoma processamento a partir de relatório parcial
+
+**Outputs:**
+- CSV com resultados completos
+- Excel com dashboard (se `generate_report` disponível)
+- Pastas organizadas (se `--organize`)
+
+---
+
+## 🔧 Scripts de Manutenção RAG
+
+### 2. `reconstruir_rag.py`
+
+**Propósito:** Reconstrói a base vetorial RAG a partir de áudios conhecidos
+
+**Quando usar:**
+- Após adicionar novos padrões conhecidos
+- Quando RAG está inconsistente
+- Atualizar base após correções de transcrição
+
+**Uso básico:**
+```bash
+# Modo automático (escaneia pasta de padrões)
+python scripts/reconstruir_rag.py \
+    --audio-dir "Audio de atendimento de padrão conhecido" \
+    --output data/vector_store.json
+
+# Modo manual (fornece CSV de padrões)
+python scripts/reconstruir_rag.py --manual
+```
+
+**Argumentos:**
+- `--audio-dir`: Pasta com áudios conhecidos
+- `--output`: Arquivo de saída (vector_store.json)
+- `--manual`: Modo manual (fornece CSV com padrões)
+
+**Importante:**
+- Requer API key do Google (embeddings)
+- Processo pode levar 30-60 min para 300+ padrões
+- Faz backup automático do vector_store anterior
+
+---
+
+### 3. `analisar_padroes_rag.py`
+
+**Propósito:** Analisa estatísticas de uso dos padrões RAG em um lote
+
+**Quando usar:**
+- Verificar quais padrões estão sendo mais usados
+- Identificar padrões obsoletos ou redundantes
+- Auditoria de eficiência do RAG
+
+**Uso:**
+```bash
+python scripts/analisar_padroes_rag.py relatorios/resultado_lote.csv
+```
+
+**Output:**
+- Top 10 padrões mais usados
+- Distribuição por classificação
+- Exemplos de matches RAG
+
+---
+
+## 🧹 Scripts de Limpeza e Auditoria
+
+### 4. `limpar_padroes_humanos.py`
+
+**Propósito:** Remove áudios humanos incorretamente classificados como "padrões conhecidos"
+
+**Quando usar:**
+- Após normalizar padrões conhecidos
+- Quando suspeitar de contaminação humana
+- Antes de rebuild do RAG
+
+**Uso:**
+```bash
+# Limpa pasta específica
+python scripts/limpar_padroes_humanos.py padrao983
+
+# Limpa múltiplas pastas
+python scripts/limpar_padroes_humanos.py padrao114 padrao540 padrao983
+
+# Modo dry-run (simula sem mover)
+python scripts/limpar_padroes_humanos.py padrao983 --dry-run
+```
+
+**Como funciona:**
+- Desativa RAG temporariamente
+- Usa LLM + Diarização imparcial
+- Move humanos para `quarentena_humanos/`
+- Gera relatório CSV detalhado
+
+**Output:**
+- Áudios movidos para `quarentena_humanos/<nome_pasta>/`
+- CSV: `relatorios/limpeza_padroes_YYYYMMDD_HHMMSS.csv`
+
+---
+
+### 5. `auditoria_mudos.py`
+
+**Propósito:** Audita arquivos classificados como "LIGAÇÃO MUDA" para verificar falsos positivos
+
+**Quando usar:**
+- Investigar possíveis voicemails fracos não detectados
+- Debugar filtro anti-alucinação
+- Verificar threshold de silêncio
+
+**Uso:**
+```bash
+python scripts/auditoria_mudos.py
+```
+
+**Nota:** Script hardcoded para pasta específica (modificar linha 25 no código)
+
+**Output:**
+- Tabela console com RMS, transcrição raw, status alucinação
+- Identifica motivo da classificação "MUDA"
+
+---
+
+## 📈 Scripts de Análise
+
+### 6. `ai_reviewer.py` 🧠
+
+**Propósito:** Gera relatório executivo com insights gerenciais usando IA
+
+**Quando usar:**
+- Após processamento de lote grande (100+ chamadas)
+- Apresentação para gestores
+- Identificar anomalias e padrões novos
+
+**Uso:**
+```bash
+# Gera relatório automático
+python scripts/ai_reviewer.py relatorios/resultado_lote.csv
+
+# Com nome personalizado
+python scripts/ai_reviewer.py relatorios/resultado.csv --output relatorio_exec.md
+```
+
+**Output:** Markdown executivo com:
+- Resumo da saúde do mailing (nota 0-10)
+- Análise de anomalias
+- Sugestões de ação imediata
+- Auditoria de amostras prioritárias (quais áudios ouvir)
+
+**Requer:** GEMINI_API_KEY (usa Gemini 2.5 Flash)
+
+---
+
+### 7. `compare_classification_reports.py`
+
+**Propósito:** Compara dois relatórios CSV de classificação (antes vs depois)
+
+**Quando usar:**
+- Validar melhorias de versão (v3.2 vs v3.3)
+- A/B testing de configurações
+- Verificar impacto de mudanças
+
+**Uso:**
+```bash
+python scripts/compare_classification_reports.py \
+    relatorios/antes.csv \
+    relatorios/depois.csv
+```
+
+**Output:**
+- Divergências de classificação
+- Métricas de concordância
+- Arquivos com mudanças
+
+---
+
+### 8. `stats_tempo.py`
+
+**Propósito:** Estatísticas de tempo de processamento por arquivo
+
+**Quando usar:**
+- Benchmarking de performance
+- Identificar gargalos
+- Comparar workers vs serial
+
+**Uso:**
+```bash
+python scripts/stats_tempo.py relatorios/resultado_lote.csv
+```
+
+**Output:**
+- Tempo médio, mínimo, máximo, mediana
+- Histograma de distribuição
+
+---
+
+## 🐛 Scripts de Debug
+
+### 9. `debug_failures.py`
+
+**Propósito:** Debug de falhas específicas de classificação
+
+**Quando usar:**
+- Investigar erro específico
+- Reproduzir bug com arquivo isolado
+
+**Nota:** Script utilitário para desenvolvimento
+
+---
+
+### 10. `debug_1768770681.py`
+
+**Propósito:** Debug de caso específico (timestamp único)
+
+**Nota:** Script temporário de debugging, pode ser deletado
+
+---
+
+## 🔐 Scripts de Infraestrutura
+
+### 11. `liberar_chaves.sh` 🔑
+
+**Propósito:** Decripta chaves API do `.env.enc` para `.env`
+
+**Quando usar:**
+- Configuração inicial do ambiente
+- Após clonar repositório
+- Restaurar chaves de backup
+
+**Uso:**
+```bash
+bash scripts/liberar_chaves.sh
+```
+
+**Requer:** Senha de decriptação (solicitada interativamente)
+
+---
+
+## 📋 Fluxo de Trabalho Recomendado
+
+### Processamento Normal:
+```bash
+1. python scripts/processamento_lote.py --pasta "novos_audios/" --organize
+2. python scripts/ai_reviewer.py relatorios/resultado_lote_*.csv
+3. # Revisar REVIEW_IA_*.md e ajustar se necessário
+```
+
+### Manutenção RAG:
+```bash
+1. # Adicionar novos áudios em "Audio de atendimento de padrão conhecido/"
+2. python scripts/limpar_padroes_humanos.py <pasta> --dry-run  # Verificar
+3. python scripts/limpar_padroes_humanos.py <pasta>            # Executar
+4. python scripts/reconstruir_rag.py --audio-dir "Audio..."
+5. # Validar com novo lote de teste
+```
+
+### Auditoria de Qualidade:
+```bash
+1. python scripts/analisar_padroes_rag.py relatorios/resultado.csv
+2. python scripts/auditoria_mudos.py  # Se houver muitos mudos
+3. python scripts/ai_reviewer.py relatorios/resultado.csv
+```
+
+---
+
+## ⚙️ Configuração Necessária
+
+**Variáveis de Ambiente (.env):**
+```bash
+GEMINI_API_KEY=...          # Para ai_reviewer, reconstruir_rag
+GEMINI_API_KEY_2=...        # Rotação de chaves
+GEMINI_API_KEY_3=...
+GROQ_API_KEY=...            # Fallback LLM
+HF_TOKEN=...                # Diarização (pyannote)
+```
+
+**Dependências:**
+- Python 3.8+
+- Pacotes: Ver `requirements.txt`
+- ffmpeg (para processamento de áudio)
+
+---
+
+## 📊 Comparativo de Uso
+
+| Script | Frequência | Propósito | Output |
+|--------|-----------|-----------|--------|
+| **processamento_lote.py** | 🔴 Diário | Processar lotes | CSV, Excel, pastas |
+| **ai_reviewer.py** | 🟡 Semanal | Insights gerenciais | Markdown executivo |
+| **reconstruir_rag.py** | 🟢 Mensal | Atualizar RAG | vector_store.json |
+| **limpar_padroes_humanos.py** | 🟢 Trimestral | Limpeza qualidade | Quarentena + CSV |
+| **analisar_padroes_rag.py** | 🟡 Semanal | Auditoria RAG | Console stats |
+| **auditoria_mudos.py** | 🔵 Ad-hoc | Debug mudos | Console table |
+| **compare_classification_reports.py** | 🔵 Ad-hoc | A/B testing | Console diff |
+| **stats_tempo.py** | 🔵 Ad-hoc | Benchmarking | Console stats |
+
+---
+
+**Última atualização:** 08/02/2026 (v3.3)  
+**Scripts documentados:** 11
