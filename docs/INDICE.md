@@ -23,7 +23,7 @@ Este diretório contém toda a documentação técnica e estratégica do projeto
 
 *   **[SCRIPTS_REFERENCE.md](SCRIPTS_REFERENCE.md)** 🛠️
     *   **Referência Completa de Scripts Utilitários**
-    *   11 scripts documentados: processamento_lote, reconstruir_rag, ai_reviewer, limpar_padroes_humanos, etc.
+    *   10 scripts documentados: processamento_lote, reconstruir_rag, ai_reviewer, limpar_padroes_humanos, etc.
     *   Quando usar, argumentos, exemplos, workflows recomendados
     *   Última atualização: 08/02/2026
 

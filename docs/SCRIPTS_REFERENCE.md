@@ -240,17 +240,9 @@ python scripts/stats_tempo.py relatorios/resultado_lote.csv
 
 ---
 
-### 10. `debug_1768770681.py`
-
-**Propósito:** Debug de caso específico (timestamp único)
-
-**Nota:** Script temporário de debugging, pode ser deletado
-
----
-
 ## 🔐 Scripts de Infraestrutura
 
-### 11. `liberar_chaves.sh` 🔑
+### 10. `liberar_chaves.sh` 🔑
 
 **Propósito:** Decripta chaves API do `.env.enc` para `.env`
 
@@ -329,4 +321,4 @@ HF_TOKEN=...                # Diarização (pyannote)
 ---
 
 **Última atualização:** 08/02/2026 (v3.3)  
-**Scripts documentados:** 11
+**Scripts documentados:** 10
