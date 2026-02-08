@@ -342,60 +342,229 @@ print(f"Cache misses: {rag.cache_misses}")
 
 ## Utilitários
 
-### Diarização de Falantes
-
-**Arquivo:** `src/diarization.py`  
-**Classe:** `SpeakerDiarizer`
-
-**Uso:**
-```python
-from diarization import SpeakerDiarizer
-
-diarizer = SpeakerDiarizer()
-num_speakers = diarizer.count_speakers("audio.wav")
-
-if num_speakers == 1:
-    print("Monólogo (possivelmente máquina)")
-elif num_speakers >= 2:
-    print("Diálogo (possivelmente humano)")
-```
-
----
-
-### Padrões de Operadoras
+### 📡 padroes_operadoras.py - Detector de Mensagens de Operadoras
 
 **Arquivo:** `src/padroes_operadoras.py`  
-**Função:** `detectar_padrao_operadora(texto)`
+**Descrição:** Biblioteca com **227+ padrões** de mensagens de operadoras brasileiras (Vivo, Claro, TIM, Oi) baseados em regulamentações ANATEL.
 
-Detecta anúncios de operadora (número inexistente, fora de área, etc).
+#### Dicionário de Padrões (`PADROES_OPERADORAS`)
 
-**Retorna:** `tuple` (padrao, confianca)
+Contém 10 categorias de mensagens:
 
-**Exemplo:**
+| Categoria | Exemplos | Qtd Padrões |
+|-----------|----------|-------------|
+| `numero_inexistente` | "o número que você discou não existe", "número desativado" | 16 |
+| `bloqueio_restricao` | "telefone encontra-se bloqueado", "saldo insuficiente" | 10 |
+| `falha_rede` | "todas as linhas estão ocupadas", "serviço indisponível" | 8 |
+| `fora_de_area` | "fora da área de cobertura", "sem cobertura" | 7 |
+| `ocupado` | "a pessoa não pode atender", "linha ocupada" | 4 |
+| `tente_mais_tarde` | "tente mais tarde", "ligue novamente mais tarde" | 4 |
+| `voicemail` | "deixe seu recado após o sinal", "caixa postal" | 65+ |
+| `operadora_*` | Mensagens específicas de Vivo, Claro, TIM, Oi | 12 |
+| `ura_atendimento` | "pressione 1", "menu de opções" | 6 |
+
+#### Função Principal
+
 ```python
-from padroes_operadoras import detectar_padrao_operadora
-
-padrao, conf = detectar_padrao_operadora("O número não existe")
-# padrao = "numero_inexistente", conf = 0.95
+detectar_padrao_operadora(transcricao)
 ```
+
+**Parâmetros:**
+- `transcricao` (str): Texto transcrito do áudio
+
+**Retorna:** `tuple` (tipo_padrao, classificacao)
+- `tipo_padrao` (str): Uma das categorias acima (`"numero_inexistente"`, `"voicemail"`, etc.)
+- `classificacao` (str): `"ANÚNCIO DE OPERADORA"` ou `"ATENDIMENTO DE MÁQUINA"`
+- `(None, None)` se nenhum padrão detectado
+
+**Lógica de Classificação:**
+- **ANÚNCIO DE OPERADORA:** `numero_inexistente`, `bloqueio_restricao`, `falha_rede`, `fora_de_area`, `tente_mais_tarde`
+- **ATENDIMENTO DE MÁQUINA:** `ocupado`, `voicemail`, `operadora_*`, `ura_atendimento`
+
+**Exemplo de Uso:**
+```python
+from padroes_operadoras import detectar_padrao_operadora, PADROES_OPERADORAS
+
+# Verificar padrões disponíveis
+print(f"Padrões de voicemail: {len(PADROES_OPERADORAS['voicemail'])}")
+
+# Detectar padrão em transcrição
+texto = "sua chamada está sendo encaminhada para a caixa postal"
+tipo, classificacao = detectar_padrao_operadora(texto)
+
+if tipo:
+    print(f"Padrão: {tipo}")  # "voicemail"
+    print(f"Classificação: {classificacao}")  # "ATENDIMENTO DE MÁQUINA"
+else:
+    print("Nenhum padrão detectado")
+```
+
+**Casos de Uso:**
+- Classificação rápida sem LLM (economia)
+- Validação de resultados RAG
+- Detecção de anúncios antes do 200 OK (SIP)
 
 ---
 
-### Geração de Relatórios
+### 🎤 diarization.py - Contador de Falantes
+
+**Arquivo:** `src/diarization.py`  
+**Descrição:** Wrapper para **Pyannote.audio 3.1** que conta quantos falantes diferentes há em um áudio.
+
+#### Classe `SpeakerDiarizer`
+
+**Construtor:**
+```python
+SpeakerDiarizer(token=None)
+```
+
+**Parâmetros:**
+- `token` (str, opcional): Token HuggingFace. Se `None`, lê de `HF_TOKEN` (variável de ambiente)
+
+**Requisitos:**
+- Modelo: `pyannote/speaker-diarization-3.1` (gated - requer token)
+- GPU: Opcional (usa CUDA se disponível, senão CPU)
+
+#### Métodos
+
+##### `load_model()`
+Carrega pipeline Pyannote (lazy loading).
+
+##### `process_file(audio_path)`
+
+Analisa áudio e retorna informações de falantes.
+
+**Retorna:** `dict`
+```python
+{
+    "num_speakers": 2,  # Número de falantes únicos
+    "turns": 15,        # Número de turnos de fala
+    "speakers": ["SPEAKER_00", "SPEAKER_01"],  # IDs dos falantes
+    "error": None       # Se houver erro
+}
+```
+
+**Exemplo de Uso:**
+```python
+from diarization import SpeakerDiarizer
+import os
+
+# Configurar token
+os.environ["HF_TOKEN"] = "hf_..."
+
+# Inicializar
+diarizer = SpeakerDiarizer()
+
+# Processar áudio
+result = diarizer.process_file("chamada.wav")
+
+print(f"Falantes: {result['num_speakers']}")
+print(f"Turnos: {result['turns']}")
+
+if result['num_speakers'] == 1:
+    print("Monólogo (provável máquina/voicemail)")
+elif result['num_speakers'] >= 2:
+    print("Diálogo (provável humano)")
+```
+
+**Integração com Classificador:**
+O `CallClassifier` usa diarização para:
+- Diferenciar monólogos (1 falante = máquina) de diálogos (2+ = humano)
+- Complementar classificação quando RAG/keywords falham
+
+**Patches de Compatibilidade:**
+O módulo inclui 2 patches automáticos:
+1. **Torchaudio 2.x:** Adiciona `list_audio_backends()` para compatibilidade com SpeechBrain
+2. **PyTorch 2.6+:** Adiciona classes Pyannote aos `safe_globals` (segurança pickle)
+
+---
+
+### 📊 generate_report.py - Gerador de Relatórios Excel
 
 **Arquivo:** `src/generate_report.py`  
-**Função:** `generate_excel_report(csv_path, excel_path)`
+**Descrição:** Converte CSV de classificação em **relatório Excel profissional** com dashboard executivo.
 
-Converte CSV para Excel com formatação condicional e dashboard.
+#### Função Principal
 
-**Exemplo:**
 ```python
-from generate_report import generate_excel_report
+generate_report(csv_path)
+```
 
-generate_excel_report(
-    csv_path="relatorios/resultado.csv",
-    excel_path="relatorios/resultado.xlsx"
+**Parâmetros:**
+- `csv_path` (str): Caminho do CSV gerado por `CallClassifier.process_batch()`
+
+**Saída:** Arquivo Excel em `relatorios/Relatorio_Auditoria_YYYYMMDD_HHMM.xlsx`
+
+#### Estrutura do Excel
+
+**Aba 1: Dashboard (Resumo Executivo)**
+- 📊 Gráfico de barras (distribuição por categoria)
+- 📈 Estatísticas gerais (total, categorias únicas)
+- 📋 Tabela resumo com % e quantidade
+
+**Aba 2: Análise Detalhada**
+- Todas as chamadas com colunas:
+  - Arquivo, Classificação, Detalhes, Transcrição, Caminho
+- **Formatação condicional:**
+  - 🟢 Verde: `ATENDIMENTO HUMANO`
+  - 🔴 Vermelho: `LIGAÇÃO MUDA`, `CLIENTE MUDO`
+  - 🟠 Amarelo: `ATENDIMENTO DE MÁQUINA`
+  - 🔵 Azul: `ANÚNCIO DE OPERADORA`
+  - 🟣 Roxo: `ATENDIMENTO DE PADRÃO CONHECIDO`
+
+**Aba 3: Candidatos RAG (se existirem)**
+- Chamadas marcadas como `candidato_rag = True`
+- Para análise e inclusão futura no RAG
+
+**Exemplo de Uso:**
+```python
+from generate_report import generate_report
+
+# Após processar lote
+generate_report("relatorios/resultado_batch.csv")
+
+# Saída: relatorios/Relatorio_Auditoria_20260208_1145.xlsx
+```
+
+**Categorias Padrão (garantidas no dashboard):**
+1. ATENDIMENTO HUMANO
+2. ATENDIMENTO DE MÁQUINA
+3. ATENDIMENTO DE PADRÃO CONHECIDO
+4. LIGAÇÃO MUDA
+5. CLIENTE MUDO
+6. ANÚNCIO DE OPERADORA
+
+**Formatações Aplicadas:**
+- Cabeçalhos: Azul escuro (#4472C4) com texto branco
+- Linhas alternadas: Cinza claro para legibilidade
+- Células de transcrição: Wrap text automático
+- Larguras de coluna: Ajustadas automaticamente
+
+**Requisitos:**
+- `pandas`
+- `xlsxwriter`
+
+---
+
+### 🔧 Exemplo Integrado
+
+```python
+from classifier_llm import SmartCallClassifier
+from generate_report import generate_report
+
+# 1. Processar lote
+classifier = SmartCallClassifier()
+classifier.process_batch(
+    input_path="amostras/",
+    output_csv="relatorios/resultado.csv",
+    organize=True
 )
+
+# 2. Gerar relatório Excel
+generate_report("relatorios/resultado.csv")
+
+# 3. Abrir Excel gerado
+# relatorios/Relatorio_Auditoria_20260208_1145.xlsx
 ```
 
 ---
