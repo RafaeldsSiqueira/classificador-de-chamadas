@@ -80,11 +80,23 @@ python main.py /caminho/dos/audios --organize
 
 ### 2. Processamento em Lote (`scripts/processamento_lote.py`)
 > **Use para:** Grandes volumes (900+ arquivos), alta velocidade.
-Este script usa processamento paralelo (vários arquivos ao mesmo tempo) e permite **retomar** se falhar.
+
+Este script agora usa **todos os núcleos da CPU** (exceto um) para processar vários arquivos ao mesmo tempo.
+
+**Comando Básico (Automático):**
+```bash
+python scripts/processamento_lote.py --pasta /caminho/dos/audios --organize
+```
+*O sistema detectará quantos núcleos você tem (ex: 8) e usará 7 workers.*
+
+**Comando Avançado (Manual):**
 ```bash
 python scripts/processamento_lote.py --pasta /caminho/dos/audios --workers 4 --organize
 ```
-*   **Automático?**: Não. Use `--organize` se quiser separar os arquivos em pastas. Se não usar, ele apenas gera o relatório CSV/Excel (mais rápido).
+
+**Performance Esperada:**
+*   **Velocidade:** ~10 segundos por arquivo (média).
+*   **Exemplo:** 28 arquivos processados em **4.9 minutos** (vs 18 min antes).
 
 ### 3. Manutenção do RAG (`scripts/reconstruir_rag.py`)
 > **Use para:** Atualizar a memória do sistema quando receber novos exemplos de anúncios de operadora.

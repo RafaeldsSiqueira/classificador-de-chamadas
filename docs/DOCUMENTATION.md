@@ -1,9 +1,9 @@
 # Documentação do Classificador de Chamadas v3.0 - Whisper Medium + RAG
 
-**Última atualização:** 28/12/2024  
-**Versão:** 3.0 (Whisper Medium + Validação Cruzada)
+**Última atualização:** 08/02/2026  
+**Versão:** 3.3 (Processamento Paralelo + RAG Near-Miss)
 
-Este projeto implementa um sistema híbrido e robusto para classificação de chamadas telefônicas, combinando Processamento de Sinal (DSP), Inteligência Artificial Local (Whisper Medium), RAG (Retrieval Augmented Generation) e LLM em Nuvem (Google Gemini com fallback para Groq/Llama3).
+Este projeto implementa um sistema híbrido e robusto para classificação de chamadas telefônicas, combinando Processamento de Sinal (DSP), Inteligência Artificial Local (Whisper Medium), RAG (Retrieval Augmented Generation) e LLM em Nuvem (Google Gemini com fallback para Groq/Llama3), agora com **Processamento Paralelo Real**.
 
 ---
 
@@ -126,17 +126,32 @@ if rag_score < 0.75:
 
 **Resultado:** Elimina ~90% dos falsos positivos do RAG
 
-### 3. Ajuste do Threshold RAG
+### 3. Ajuste do Threshold RAG e "Near-Miss" (v3.3)
 
 **Histórico:**
-- v1.0: 0.75 (75%) → Muito conservador, poucos hits
-- v2.0: 0.70 (70%) → Melhor, mas ainda restritivo
-- v2.5: 0.60 (60%) → Muitos falsos positivos
-- **v3.0: 0.62 (62%) + Validação Cruzada** ✅ IDEAL
+- v1.0: 0.75 (75%) → Muito conservador
+- v2.0: 0.70 (70%) → Melhor
+- v3.0: 0.62 (62%) → Ótimo balanço
+- **v3.3: 0.62 + Near-Miss Logic** ✅
 
-**Motivo:** 0.62 com validação de keywords oferece o melhor equilíbrio entre:
-- **Recall:** Captura variações de transcrição (erros do Whisper)
-- **Precision:** Validação cruzada evita falsos positivos
+**Nova Lógica "Near-Miss" (v3.3):**
+Anteriormente, scores entre 0.45 e 0.61 eram descartados (classificados como Humano/Outro).
+Agora, implementamos uma **zona de atenção**:
+
+```python
+# classifier.py
+if rag_score >= 0.62:
+    # ✅ Match Confirmado (RAG)
+elif rag_score > 0.45:
+    # ⚠️ Near-Miss (Quase lá)
+    result["detalhes"] += "[RAG Near-Miss: ...]"
+
+# classifier_llm.py
+if "RAG Near-Miss" in detalhes:
+    force_llm_check = True  # OBRIGA a IA a analisar
+```
+
+**Benefício:** Recupera casos onde o áudio é legítimo mas a transcrição teve pequenas variações, garantindo que o LLM dê a palavra final.
 
 ### 4. Dicionário de Operadoras Brasileiras
 
@@ -156,6 +171,31 @@ if rag_score < 0.75:
 - Tim
 - Oi
 - Mensagens genéricas Anatel
+
+### 5. Arquitetura de Processamento Paralelo (v3.3)
+
+Para suportar grandes volumes (1000+ arquivos), o sistema foi reescrito para usar `multiprocessing`.
+
+**Desafios Resolvidos:**
+
+1.  **Inicialização Lenta:**
+    *   Uso de `fork` (Linux) em vez de `spawn` para clonar o processo pai instantaneamente.
+    *   Startup cai de ~2s para milissegundos por worker.
+
+2.  **State Management:**
+    *   API Keys não passavam para filhos.
+    *   Solução: `initializer` function que injeta chaves no ambiente do worker.
+
+3.  **Gerenciamento de Recursos:**
+    *   `max_workers = cpu_count() - 1`
+    *   Garante que o SO não trave durante processamento pesado.
+
+**Performance:**
+| Modo | 28 Arquivos | Speedup |
+|------|-------------|---------|
+| Serial | ~18 min | 1x |
+| Paralelo (4 workers) | 4.9 min | **3.7x** |
+
 
 ---
 
