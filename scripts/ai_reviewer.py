@@ -20,15 +20,47 @@ import argparse
 from datetime import datetime
 
 # Carrega variáveis de ambiente
+import requests
+import json
+
+# Carrega variáveis de ambiente
 load_dotenv()
 
 def configure_genai():
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
         print("❌ Erro: GEMINI_API_KEY não encontrada no arquivo .env")
-        sys.exit(1)
+        return None
     genai.configure(api_key=api_key)
     return genai.GenerativeModel('gemini-2.5-flash')
+
+def call_groq_fallback(prompt):
+    """Fallback para Groq (Llama 3) quando Gemini falhar"""
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key:
+        print("⚠️ GROQ_API_KEY não configurada. Fallback impossível.")
+        return None
+    
+    print("🛡️ Tentando Fallback com Groq (Llama 3)...")
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json"
+    }
+    data = {
+        "messages": [{"role": "user", "content": prompt}],
+        "model": "llama3-70b-8192",
+        "temperature": 0.2
+    }
+    
+    try:
+        response = requests.post("https://api.groq.com/openai/v1/chat/completions", headers=headers, json=data)
+        if response.status_code == 200:
+            return response.json()['choices'][0]['message']['content']
+        else:
+            print(f"❌ Erro Groq: {response.status_code} - {response.text}")
+    except Exception as e:
+        print(f"❌ Exceção Groq: {e}")
+    return None
 
 def load_data(csv_path):
     try:
@@ -40,7 +72,7 @@ def load_data(csv_path):
         return df
     except Exception as e:
         print(f"❌ Erro ao ler CSV: {e}")
-        sys.exit(1)
+        return None
 
 def select_audit_samples(df):
     """
@@ -143,18 +175,54 @@ Seja direto, profissional e orientado a dados. Não invente dados que não estã
 """
 
     print("🧠 Enviando dados para o Gemini (Isso pode levar ~10 segundos)...")
-    try:
-        response = model.generate_content(prompt)
-        report_content = response.text
+    
+    report_content = None
+    
+    # Tenta Gemini
+    if model:
+        try:
+            response = model.generate_content(prompt)
+            report_content = response.text
+        except Exception as e:
+            print(f"❌ Erro ao gerar relatório com Gemini: {e}")
+    
+    # Fallback Groq se Gemini falhar ou não existir
+    if not report_content:
+        report_content = call_groq_fallback(prompt)
         
+    if report_content:
         with open(output_path, 'w', encoding='utf-8') as f:
             f.write(report_content)
-            
         print(f"✅ Relatório Executivo gerado com sucesso: {output_path}")
-        return report_content
-    except Exception as e:
-        print(f"❌ Erro ao gerar relatório com IA: {e}")
+        return output_path
+    else:
+        print("❌ Falha total: Não foi possível gerar o relatório (Gemini e Groq falharam).")
         return None
+
+def run_audit(csv_path, output_path=None):
+    if not os.path.exists(csv_path):
+        print(f"❌ Arquivo não encontrado: {csv_path}")
+        return None
+
+    if output_path:
+        out_path = output_path
+    else:
+        # Gera nome automático baseado no CSV
+        dir_name = os.path.dirname(csv_path)
+        base_name = os.path.basename(csv_path).replace(".csv", "")
+        out_path = os.path.join(dir_name, f"REVIEW_IA_{base_name}.md")
+
+    print(f"🚀 Iniciando Auditoria IA para: {csv_path}")
+    model = configure_genai()
+    
+    df = load_data(csv_path)
+    if df is None:
+        return None
+        
+    samples = select_audit_samples(df)
+    
+    print(f"📊 Analisando {len(df)} registros e {len(samples)} amostras detalhadas...")
+    return generate_executive_report(model, df, samples, out_path)
 
 def main():
     parser = argparse.ArgumentParser(description="AI Executive Reviewer")
@@ -162,26 +230,7 @@ def main():
     parser.add_argument("--output", help="Caminho de saída (opcional)")
     args = parser.parse_args()
 
-    csv_path = args.csv_path
-    if not os.path.exists(csv_path):
-        print(f"❌ Arquivo não encontrado: {csv_path}")
-        sys.exit(1)
-
-    if args.output:
-        output_path = args.output
-    else:
-        # Gera nome automático baseado no CSV
-        dir_name = os.path.dirname(csv_path)
-        base_name = os.path.basename(csv_path).replace(".csv", "")
-        output_path = os.path.join(dir_name, f"REVIEW_IA_{base_name}.md")
-
-    print("🚀 Iniciando Auditoria IA...")
-    model = configure_genai()
-    df = load_data(csv_path)
-    samples = select_audit_samples(df)
-    
-    print(f"📊 Analisando {len(df)} registros e {len(samples)} amostras detalhadas...")
-    generate_executive_report(model, df, samples, output_path)
+    run_audit(args.csv_path, args.output)
 
 if __name__ == "__main__":
     main()

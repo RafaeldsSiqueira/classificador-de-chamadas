@@ -197,15 +197,27 @@ def main():
         if completed_count > 0:
             print(f"⚡ Média: {total_time/completed_count:.2f}s/arquivo (com paralelismo {args.workers}x)")
         
-        # Gerar Relatórios Finais Automaticamente
-        print("\n📊 Gerando Relatórios Executive...")
+        # Gerar Relatórios Finais Automaticamente (Excel + IA Review)
+        print("\n📊 Gerando Relatórios Finais...")
+        
+        # 1. Excel
         xlsx_path = None
         try:
             from generate_report import generate_report
             xlsx_path = generate_report(output_file)
             print(f"✅ Arquivo Excel gerado: {xlsx_path}")
         except Exception as e:
-            print(f"⚠️ Erro ao gerar relatórios finais: {e}")
+            print(f"⚠️ Erro ao gerar Excel: {e}")
+
+        # 2. AI Executive Reviewer (Automático)
+        try:
+            from ai_reviewer import run_audit
+            print("🧠 Iniciando revisão automática via IA...")
+            review_path = run_audit(output_file)
+            if review_path:
+                print(f"✅ Relatório Executivo IA gerado: {review_path}")
+        except Exception as e:
+            print(f"⚠️ Erro ao gerar AI Review: {e}")
 
         # Organizar Arquivos (Se solicitado)
         if args.organize:

@@ -1211,6 +1211,23 @@ class CallClassifier:
             print(f"⚠️  Aviso: Não foi possível gerar dashboard Excel: {e}")
             print("   (O CSV foi salvo normalmente)")
 
+        # Chama AI Reviewer (Automático)
+        try:
+            print("\n🧠 Iniciando revisão automática via IA...")
+            import subprocess
+            # Tenta encontrar o script
+            reviewer_script = "scripts/ai_reviewer.py"
+            if not os.path.exists(reviewer_script):
+                # Tenta caminho relativo se rodando de src/
+                reviewer_script = "../scripts/ai_reviewer.py"
+            
+            if os.path.exists(reviewer_script):
+                subprocess.run([sys.executable, reviewer_script, output_csv], check=False)
+            else:
+                 print(f"⚠️ Script ai_reviewer.py não encontrado.")
+        except Exception as e:
+            print(f"⚠️ Erro ao executar AI Reviewer: {e}")
+
         # Organização opcional dos arquivos por classificação
         if organize:
             base_organized_dir = os.path.join(output_dir or ".", "arquivos_organizados")
