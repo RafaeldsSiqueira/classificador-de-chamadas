@@ -1,0 +1,54 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+ENV/
+
+# Logs
+*.log
+*.txt
+!requirements.txt
+
+# Dados e Relatórios
+relatorios/*
+!relatorios/.gitkeep
+data/*.json.backup
+*.csv
+*.xlsx
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temporários
+*.tmp
+*.bak
+*.resolved
+*.metadata.json
+
+# Áudios (podem ser grandes)
+*.wav
+*.mp3
+*.flac
+*.ogg
+
+# Mantém estrutura de pastas vazias
+!.gitkeep
+
+# Security
+.env
+
+# Runtime Data
+quarentena_humanos/
+relatorios/arquivos_classificados_*

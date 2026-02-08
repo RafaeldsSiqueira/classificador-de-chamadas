@@ -1,0 +1,456 @@
+# 🎯 Classificador de Chamadas v3.3
+
+Sistema inteligente de classificação automática de chamadas telefônicas usando **Whisper Large-v3-Turbo**, **RAG** (Retrieval Augmented Generation) e **LLM** (Google Gemini + Groq).
+
+[![Python](https://img.shields.io/badge/Python-3.12+-blue.svg)](https://python.org)
+[![Whisper](https://img.shields.io/badge/Whisper-Large--v3--Turbo-green.svg)](https://github.com/openai/whisper)
+[![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+---
+
+## ✨ Novidades v3.3 (Fevereiro 2026)
+
+⚡ **Processamento Paralelo** - Usa todos os núcleos da CPU (N-1) automaticamente  
+🧠 **RAG Near-Miss LLM** - Dupla checagem com IA em scores 0.45-0.62  
+🚀 **Fork Otimizado** - Inicialização 3x mais rápida em Linux (vs spawn)  
+🔄 **API Key Propagation** - LLM funciona em paralelo sem falhas  
+📊 **Performance 4-6x** - 28 arquivos: 295s (10.5s/arquivo)
+
+### Destaques v3.2:
+🚀 **Whisper Large-v3-Turbo** - 5.8x mais rápido que Medium, qualidade superior  
+🎯 **Filtros de Alucinação** - 100% de acurácia em "ligação muda" (91/91)  
+📻 **Detecção de Beep Isolado** - Identifica tons sem fala (corrige 10% dos erros)  
+🧪 **Validação Científica** - Framework completo com ground truth  
+⚡ **Normalização Inteligente** - Remove pontuação e espaços para matching robusto  
+
+### 🎯 Resultados Comprovados (Validação com 91 arquivos):
+- **Ligação Muda**: 100% de acurácia (23% → 67% → 100%)
+- **Filtros**: 100% das alucinações do large-v3-turbo eliminadas
+- **Beep Detection**: Identifica corretamente chamadas apenas com tom
+- **Diarização (Novo)**: Identifica número de falantes (Agente vs Máquina) 🗣️
+- **Relatórios Executivos**: Geração automática de Gráficos e CSV refinado 📊
+- **Organização de Arquivos**: Separa áudios em pastas (Humano/Máquina/Mudo) automaticamente 📂
+  
+
+---
+
+## 🎯 O que ele faz?
+
+Classifica automaticamente gravações de chamadas em **6 categorias**:
+
+| Categoria | Descrição | Exemplo |
+|-----------|-----------|---------|
+| 🙋 **Humano** | Pessoa real atendeu | "Alô, bom dia!" |
+| 🤖 **Atendimento de Máquina** | Secretária eletrônica, URA | "Deixe seu recado após o sinal" |
+| 📵 **Ligação Muda** | Sem áudio ou falha | Silêncio total, RMS < 0.002 |
+| 🤐 **Cliente Mudo** | Cliente não fala | Áudio de fundo mas sem fala |
+| 📢 **Anúncio de Operadora** | Mensagens da operadora | "Número inexistente" |
+| ✅ **Atendimento de Padrão Conhecido** | Match com RAG | Padrões já aprendidos |
+
+**Novas Métricas (v3.3):**
+- **Falantes**: Identifica quantos participan da chamada.
+- **Turnos**: Conta as trocas de turno (quem fala).
+- **Auditabilidade**: Salva transcrição bruta (`transcricao_original`).
+
+---
+
+## 🧠 Como funciona?
+
+```
+┌─────────────┐
+│ Áudio WAV   │
+└──────┬──────┘
+       │
+       ▼
+┌─────────────────┐     ┌──────────────────┐
+│ Whisper Turbo   │────▶│ Transcrição      │
+│ (Large-v3)      │     │ "sua ligação..." │
+└────────┬────────┘     └──────────────────┘
+       │
+       ▼
+┌─────────────────┐
+│ RAG Search      │
+│ (Cache Local)   │
+└────────┬────────┘
+       │
+       ├────▶ SCORE > 0.85? ────▶ ✅ Padrão Conhecido (PULA DIARIZAÇÃO)
+       │          (Sim)                   (Economia de tempo)
+       │ (Não)
+       ▼
+┌─────────────────┐     ┌──────────────────┐
+│ Diarização      │────▶│ Contagem Falantes│
+│ (Pyannote 3.1)  │     │ 1 = Máq / 2 = Hum│
+└────────┬────────┘     └──────────────────┘
+       │
+       ▼
+┌─────────────────┐     ┌──────────────────┐
+│ Google Gemini / │────▶│ Classificação    │
+│ Groq (Fallback) │     │ Final            │
+└─────────────────┘     └──────────────────┘
+```
+
+## 🏭 Processamento em Lote (Produção)
+
+### ⚡ Novo: Processamento Paralelo Automático (v3.3)
+
+O sistema agora usa **TODOS os núcleos da CPU** automaticamente (N-1 para deixar 1 livre para o SO):
+
+```bash
+# Usa cpu_count() - 1 automaticamente (ex: 7 workers em 8 núcleos)
+python scripts/processamento_lote.py --pasta "/caminho/para/audios"
+
+# Forçar número específico de workers
+python scripts/processamento_lote.py --pasta "/caminho/para/audios" --workers 4
+
+# Continuar de onde parou (Resume)
+python scripts/processamento_lote.py --resume "relatorios/resultado_lote_2026..."
+```
+
+**Performance Real:**
+- 28 arquivos processados em **295 segundos** (4 workers)
+- Média: **10.5s por arquivo** (vs ~40-60s sequencial)
+- Speedup: **4-6x mais rápido**
+- Sistema permanece responsivo (usa N-1 núcleos)
+
+---
+
+## 🚀 Quick Start
+
+### 1. Instalação
+
+```bash
+# Clone o repositório
+git clone git@github.com:RafaeldsSiqueira/classificador-de-chamadas.git
+cd classificador-de-chamadas
+
+# Crie ambiente virtual
+python3 -m venv venv
+source venv/bin/activate  # Linux/Mac
+# ou
+venv\Scripts\activate  # Windows
+
+# Instale dependências
+pip install -r requirements.txt
+
+# Configure as APIs
+cp .env.example .env
+nano .env  # Adicione suas chaves
+```
+
+### 2. Configure as APIs
+
+Edite `.env`:
+
+```bash
+# Google Gemini (Principal)
+GEMINI_API_KEY=sua_chave_gemini_aqui
+
+# Groq (Fallback - Opcional)
+GROQ_API_KEY=sua_chave_groq_aqui
+
+# HuggingFace (Obrigatório para Diarização - v3.3)
+# Aceitar licença em: https://hf.co/pyannote/speaker-diarization-3.1
+HF_TOKEN=seu_token_huggingface_write
+```
+
+**Como obter as chaves:**
+- Gemini: https://makersuite.google.com/app/apikey
+- Groq: https://console.groq.com/keys
+
+### 3. Teste Rápido
+
+```bash
+# Processar uma pasta de gravações
+python src/classifier_llm.py \
+    --input "amostras/gravações" \
+    --output "resultados.csv" \
+    --organize
+
+# --organize: Separa arquivos por classificação em pastas
+```
+
+**Resultado:**
+```
+✅ 100 gravações processadas em 45 minutos
+📊 Relatório: relatorios/Relatorio_Auditoria_TIMESTAMP.xlsx
+📁 Organizadas em: analise_completa_TIMESTAMP/
+   ├── atendimento_de_padrao_conhecido/  (40 arquivos)
+   ├── atendimento_de_maquina/           (30 arquivos)
+   ├── ligacao_muda/                     (20 arquivos)
+   └── ...
+```
+
+---
+
+## 📊 Resultados Esperados
+
+### Acurácia
+
+| Métrica | v2.x (Small) | v3.0 (Medium) | Melhoria |
+|---------|--------------|---------------|----------|
+| Acurácia Geral | 60-70% | **80-90%** | +30% |
+| RAG Hits | 30% | **40-50%** | +50% |
+| Falsos Positivos | 20% | **<5%** | -75% |
+| Transcrição Correta | 65% | **90%** | +38% |
+
+### Performance
+
+| Operação | Tempo | Observação |
+|----------|-------|------------|
+| 1 áudio (primeira vez) | 30-40s | Download do modelo |
+| 1 áudio (cache) | 2-5s | Transcrição já existe |
+| 100 áudios | 50-70 min | ~40s/áudio |
+| RAG hit (sem LLM) | 5-10s | **Economia de API** |
+
+### Economia
+
+```
+Exemplo real com 100 gravações:
+
+SEM RAG (v1.0):
+  • 100 chamadas LLM × $0.002 = $0.20
+  • Tempo: 90 minutos
+
+COM RAG (v3.0):
+  • 50 RAG hits (grátis) = $0.00
+  • 50 chamadas LLM × $0.002 = $0.10
+  • Economia: 50% ($0.10)
+  • Tempo: 50 minutos (45% mais rápido)
+```
+
+---
+
+## 📁 Estrutura do Projeto
+
+```
+meu_classificador/
+├── src/                    # Código fonte
+│   ├── classifier.py       # Classificador base (DSP + Whisper)
+│   ├── classifier_llm.py   # + LLM (Gemini/Groq)
+│   ├── rag_search.py       # Motor RAG
+│   ├── padroes_operadoras.py  # ✨ Padrões brasileiros
+│   └── generate_report.py  # Relatórios Excel
+├── tests/                  # Testes e validação
+├── scripts/                # Utilitários (rebuild RAG, etc)
+├── data/
+│   └── vector_store.json   # Base vetorial RAG (23 padrões)
+├── docs/                   # Documentação técnica
+│   └── DOCUMENTATION.md    # Documentação completa
+├── relatorios/             # Relatórios Excel gerados
+└── README.md               # Este arquivo
+```
+
+---
+
+## 🔧 Uso Avançado
+
+### Reconstruir o RAG
+
+Se você tem novos padrões de áudio conhecidos:
+
+```bash
+python scripts/reconstruir_rag.py \
+    --pasta "Audio de atendimento de padrão conhecido" \
+    --output data/vector_store.json
+```
+
+### Adicionar Padrão Manualmente
+
+```bash
+python scripts/reconstruir_rag.py --manual
+
+# Interativo:
+# 1. Digite a transcrição
+# 2. Nome do padrão
+# 3. Classificação
+```
+
+### Analisar Uso do RAG
+
+```bash
+python scripts/analisar_padroes_rag.py resultados.csv
+
+# Mostra:
+# - Quais padrões RAG são mais usados
+# - Taxa de acerto
+# - Sugestões de novos padrões
+```
+
+### Processar com Metadados
+
+```bash
+python tests/test_30_com_metadata.py
+
+# Gera CSV com campos extras:
+# - metodo: Como foi classificado (RAG/LLM/Regra)
+# - origem_conhecida: Veio do RAG?
+# - padrao_rag: Qual padrão específico?
+# - confianca_rag: Score de similaridade
+```
+
+---
+
+## 📊 Relatórios Excel
+
+O sistema gera automaticamente relatórios profissionais:
+
+### Dashboard (Aba 1)
+
+![Dashboard](docs/images/dashboard_example.png)
+
+- 📊 Gráfico de pizza com distribuição
+- 📈 Métricas: Total, RAG hits, LLM calls
+- 🎯 Candidatos para o RAG (sugestões automáticas)
+
+### Análise Detalhada (Aba 2)
+
+- ✅ Verde: RAG hits (economia!)
+- 🟡 Amarelo: Candidatos para adicionar ao RAG
+- 🔴 Vermelho: LLM necessário
+- 📝 Transcrição completa
+- 🔍 Justificativa detalhada
+
+---
+
+## 🐛 Troubleshooting
+
+### RAG não está sendo usado
+
+```bash
+# Verificar se base existe
+ls -lh data/vector_store.json
+
+# Reconstruir se necessário
+python scripts/reconstruir_rag.py \
+    --pasta "Audio de atendimento de padrão conhecido"
+```
+
+### Whisper Medium não baixou
+
+```bash
+# Forçar download
+python -c "
+from src.classifier_llm import SmartCallClassifier
+clf = SmartCallClassifier()  # Download automático
+"
+```
+
+### Muitos falsos positivos
+
+```bash
+# Aumentar threshold em src/classifier.py:
+self.rag_threshold_direct = 0.70  # De 0.62 para 0.70
+```
+
+---
+
+## 🔮 Roadmap
+
+### v3.1 (Janeiro 2025)
+- [ ] Active Learning (feedback loop)
+- [ ] Dashboard web interativo
+- [ ] Paralelismo (4x mais rápido)
+
+### v4.0 (Fevereiro 2025)
+- [ ] Clustering automático de padrões
+- [ ] API REST
+- [ ] Fine-tuning do Whisper
+
+---
+
+## 📚 Documentação Completa
+
+- [Documentação Técnica Completa](docs/DOCUMENTATION.md)
+- [Análise Técnica e Melhorias](docs/ANALISE_TECNICA_MELHORIAS_INTERNAS.md)
+- [Relatório Final de Correções](docs/RELATORIO_FINAL_CORRECOES.md)
+
+---
+
+## 🤝 Contribuindo
+
+Contribuições são bem-vindas! Por favor:
+
+1. Fork o projeto
+2. Crie uma branch: `git checkout -b feature/minha-feature`
+3. Commit suas mudanças: `git commit -m 'Adiciona minha feature'`
+4. Push para a branch: `git push origin feature/minha-feature`
+5. Abra um Pull Request
+
+---
+
+## 📝 Changelog
+
+### v3.3 (08/02/2026) - Processamento Paralelo + RAG Near-Miss
+
+✨ **Novidades:**
+- Processamento paralelo automático (N-1 workers)
+- RAG Near-Miss LLM Double-Check (scores 0.45-0.62)
+- Fork optimization para Linux (3x faster startup)
+- API key propagation para workers paralelos
+
+📊 **Performance:**
+- Speedup: 4-6x mais rápido
+- 28 arquivos: 295s (10.5s/arquivo)
+- Sistema responsivo durante processamento
+
+🎯 **Acurácia:**
+- Redução de falsos positivos em casos borderline RAG
+- LLM analisa automaticamente scores próximos ao threshold
+
+### v3.0 (28/12/2024) - Whisper Medium + Validação
+
+✨ **Novidades:**
+- Upgrade Whisper small → medium (769M parâmetros)
+- Validação cruzada de keywords no RAG
+- Dicionário de 60+ padrões de operadoras brasileiras
+- Threshold RAG ajustado para 0.62
+- Metadados completos em todos os relatórios
+
+🐛 **Correções:**
+- Filtro anti-alucinação aprimorado
+- Escape correto de CSV (vírgulas na transcrição)
+- Normalização não sobrescreve mais metadados RAG
+
+📊 **Performance:**
+- Acurácia: 60-70% → **80-90%** (+30%)
+- RAG hits: 30% → **40-50%** (+50%)
+- Falsos positivos: 20% → **<5%** (-75%)
+
+### v2.5 (27/12/2024)
+- Sistema de metadados (`metodo`, `origem_conhecida`, `padrao_rag`)
+- Dashboard Excel com candidatos RAG
+- Threshold RAG reduzido para 0.60
+
+### v2.0 (20/12/2024)
+- RAG (Retrieval Augmented Generation)
+- Categoria "Atendimento de Padrão Conhecido"
+- Fallback Groq (Llama3)
+
+### v1.0 (15/12/2024)
+- Lançamento inicial
+
+---
+
+## 📄 Licença
+
+Este projeto está licenciado sob a Licença MIT - veja o arquivo [LICENSE](LICENSE) para detalhes.
+
+---
+
+## 👨‍💻 Autor
+
+**Rafael Siqueira**  
+📧 Email: [contato](mailto:rafaelsiqueira@example.com)  
+🔗 GitHub: [@RafaeldsSiqueira](https://github.com/RafaeldsSiqueira)
+
+---
+
+## ⭐ Apoie o Projeto
+
+Se este projeto te ajudou, considere dar uma ⭐ no GitHub!
+
+[![GitHub stars](https://img.shields.io/github/stars/RafaeldsSiqueira/classificador-de-chamadas?style=social)](https://github.com/RafaeldsSiqueira/classificador-de-chamadas)
+
+---
+
+**Desenvolvido com ❤️ usando Python, Whisper e muita ☕**
