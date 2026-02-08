@@ -93,17 +93,19 @@ Classifica automaticamente gravações de chamadas em **6 categorias**:
 
 ### ⚡ Novo: Processamento Paralelo Automático (v3.3)
 
-O sistema agora usa **TODOS os núcleos da CPU** automaticamente (N-1 para deixar 1 livre para o SO):
+O sistema agora usa **TODOS os núcleos da CPU**### 3. Executando o Classificador (v3.3)
+
+O método recomendado é usar o **Processamento Paralelo** via `main.py`:
 
 ```bash
-# Usa cpu_count() - 1 automaticamente (ex: 7 workers em 8 núcleos)
-python scripts/processamento_lote.py --pasta "/caminho/para/audios"
+# Processar uma pasta inteira (Automático: N-1 workers)
+python main.py --pasta "/caminho/para/audios" --organize
 
-# Forçar número específico de workers
-python scripts/processamento_lote.py --pasta "/caminho/para/audios" --workers 4
+# Especificar número de workers
+python main.py --pasta "/caminho/para/audios" --workers 4
 
-# Continuar de onde parou (Resume)
-python scripts/processamento_lote.py --resume "relatorios/resultado_lote_2026..."
+# Retomar processamento interrompido
+python main.py --resume "relatorios/resultado_lote_2026..."
 ```
 
 **Performance Real:**

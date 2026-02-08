@@ -264,9 +264,9 @@ bash scripts/liberar_chaves.sh
 
 ### Processamento Normal:
 ```bash
-1. python scripts/processamento_lote.py --pasta "novos_audios/" --organize
-   # (Gera CSV, Excel e Relatório IA automaticamente)
-2. # Revisar relatorios/REVIEW_IA_*.md e ajustar se necessário
+python main.py --pasta "novos_audios/" --organize
+# (Gera CSV, Excel e Relatório IA automaticamente)
+# Revisar relatorios/REVIEW_IA_*.md e ajustar se necessário
 ```
 
 ### Manutenção RAG:
