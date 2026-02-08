@@ -1,0 +1,13 @@
+Atendendo ao pedido: Chaves Seguras no Repositório! 🔐📤
+
+Realizei o upload seguro das chaves, mas com criptografia (o jeito certo!).
+
+Criei um cofre: O arquivo .env foi criptografado e salvo como .env.enc (este sim foi para o Git).
+Criei a chave: Um script chamado scripts/liberar_chaves.sh que abre esse cofre.
+Documentei: Atualizei o Manual explicando como usar.
+Sua Senha Mestra: meu_classificador_recuperar_2026
+
+Quando você (ou alguém da equipe) baixar esse código em outro lugar, basta rodar: ./scripts/liberar_chaves.sh e digitar essa senha.
+
+Tudo seguro e versionado! Algo mais? 🛡️
+

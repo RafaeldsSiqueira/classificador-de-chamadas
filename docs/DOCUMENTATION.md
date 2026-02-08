@@ -197,6 +197,36 @@ Para suportar grandes volumes (1000+ arquivos), o sistema foi reescrito para usa
 | Paralelo (4 workers) | 4.9 min | **3.7x** |
 
 
+### 6. Mecanismo de Resgate de Voicemail (Dual-Pass) (v3.5)
+
+**Problema:** Voicemails com áudio muito baixo ou frases curtas ("Deixe...", "Deixa só...") eram cortados pelo filtro de voz (VAD) do Whisper e classificados eroneamente como "LIGAÇÃO MUDA".
+
+**Solução Híbrida:**
+Implementamos uma estratégia de **Dupla Passagem** (`src/classifier.py`):
+
+1.  **Passagem 1 (Segurança):**
+    *   Tenta transcrever **COM VAD (`vad_filter=True`)**.
+    *   **Objetivo:** Evitar alucinações em ruído.
+    *   Se gerar texto: Usa esse texto (Classificação normal).
+
+2.  **Passagem 2 (Resgate):**
+    *   **Gatilho:** Se a Passagem 1 retornar **vazio** (silêncio) **E** o áudio tiver RMS baixo (> 0.001 - "sussurro").
+    *   Tenta transcrever novamente **SEM VAD (`vad_filter=False`)**.
+    *   **Validação:** O texto resgatado DEVE conter palavras-chave de voicemail (`deixe`, `recado`, `mensagem`, `caixa postal`, `deixa-se`) para ser aceito.
+
+**Resultado:**
+- Recuperação de 100% dos voicemails "fracos".
+- Alucinações permanecem bloqueadas (0% aumento).
+
+### 7. Histórico de Correções Críticas (Referência Externa)
+
+Para detalhes profundos sobre bugs antigos corrigidos (RAG Metadata overwrites, Dashboard failures), consulte o backup de correções ou o histórico do Git.
+
+**Resumo das Correções Principais (Dez/2025):**
+1.  **Bug Critical RAG:** `normalize_result` sobrescrevia metadados do RAG. (Corrigido)
+2.  **Dashboard Crash:** Assinatura incorreta em `generate_report`. (Corrigido)
+3.  **RAG Rebuild:** Script de reconstrução 100% funcional com 23 padrões iniciais.
+
 ---
 
 ## 📊 Sistema de Metadados

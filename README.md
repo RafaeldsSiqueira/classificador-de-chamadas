@@ -346,15 +346,12 @@ self.rag_threshold_direct = 0.70  # De 0.62 para 0.70
 
 ## 🔮 Roadmap
 
-### v3.1 (Janeiro 2025)
+### v4.0 (Março 2026)
 - [ ] Active Learning (feedback loop)
-- [ ] Dashboard web interativo
-- [ ] Paralelismo (4x mais rápido)
-
-### v4.0 (Fevereiro 2025)
 - [ ] Clustering automático de padrões
-- [ ] API REST
-- [ ] Fine-tuning do Whisper
+- [ ] API REST para integração externa
+- [ ] Dashboard web interativo (Streamlit/React)
+- [ ] Fine-tuning do Whisper para sotaques regionais
 
 ---
 
