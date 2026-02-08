@@ -18,16 +18,17 @@ from classifier_llm import SmartCallClassifier
 # Global variable for worker processes
 classifier = None
 
-def init_worker(model_size):
+def init_worker(model_size, api_key=None):
     """Inicializa o classificador apenas uma vez por processo worker"""
     global classifier
-    print(f"🔧 Worker PID {os.getpid()} inicializando classificador...")
+    print(f"🔧 Worker PID {os.getpid()} inicializando classificador (API Key: {'Sim' if api_key else 'Não'})...")
     try:
         # Silencia logs do worker para não poluir
         import logging
         logging.getLogger("speechbrain").setLevel(logging.ERROR)
         
-        classifier = SmartCallClassifier(model_size=model_size)
+        # Passa a API Key para o worker ter acesso ao LLM
+        classifier = SmartCallClassifier(model_size=model_size, api_key=api_key)
     except Exception as e:
         print(f"❌ Erro ao inicializar worker {os.getpid()}: {e}")
 
@@ -58,11 +59,17 @@ def process_file_wrapper(file_path):
     return res
 
 def main():
-    parser = argparse.ArgumentParser(description="Processamento Paralelo de Áudios")
+    # Detecta CPU Count para default inteligente
+    cpu_cores = multiprocessing.cpu_count()
+    default_workers = max(1, cpu_cores - 1)  # Deixa 1 core livre para o SO
+
+    parser = argparse.ArgumentParser(description="Processamento Paralelo de Áudios (High Performance)")
     parser.add_argument("--pasta", default="/home/rafael/meu_classificador/amostras/gravações", help="Pasta com os áudios")
     parser.add_argument("--resume", type=str, help="Arquivo CSV para continuar o processamento")
-    parser.add_argument("--workers", type=int, default=3, help="Número de processos paralelos (Padrão: 3)")
+    parser.add_argument("--workers", type=int, default=default_workers, help=f"Número de processos paralelos (Padrão: {default_workers} de {cpu_cores} CPUs)")
     parser.add_argument("--organize", action="store_true", help="Organizar arquivos em pastas separadas por classificação")
+    parser.add_argument("--api_key", help="Chave API Gemini (opcional, busca no .env)", default=None)
+    parser.add_argument("--force_cpu", action="store_true", help="Força uso de CPU (Contexto 'fork') - Mais rápido no boot")
     args = parser.parse_args()
 
     input_dir = args.pasta
@@ -119,7 +126,7 @@ def main():
     print(f"📊 Total encontrados: {len(all_files)}")
     print(f"⏭️  Pulados (já processados): {skipped_count}")
     print(f"▶️  A processar: {len(files_to_process)}")
-    print(f"🚀 Workers Paralelos: {args.workers}")
+    print(f"🚀 Workers Paralelos: {args.workers} (CPUs Disponíveis: {cpu_cores})")
     
     if not files_to_process:
         print("✅ Todos os arquivos já foram processados!")
@@ -140,12 +147,23 @@ def main():
     start_time_all = datetime.now()
     
     try:
-        # Usa spawn/forkserver se possível, mas fork padrão no Linux é OK para leitura apenas
-        # SmartCallClassifier usa PyTorch/CUDA? Se sim, spawn é mandatório.
-        # Aqui assumimos CPU.
-        mp_context = multiprocessing.get_context('spawn') # Spawn é mais seguro para Torch
+        # Otimização de Startup: Fork vs Spawn
+        # Fork é muito mais rápido no Linux, mas pode ser perigoso se bibliotecas (como CUDA/Torch) já estiverem inicializadas no pai.
+        context_name = 'spawn' # Padrão seguro
+        if args.force_cpu or os.uname().sysname == 'Linux': # Linux geralmente aguenta fork se for CPU-only
+             # Tenta fork para boot rápido, mas se tiver GPU, melhor spawn
+             import torch
+             if not torch.cuda.is_available():
+                 context_name = 'fork'
+                 print("⚡ Modo CPU Puro detectado: Usando contexto 'fork' para inicialização ultrarrápida.")
         
-        with ProcessPoolExecutor(max_workers=args.workers, mp_context=mp_context, initializer=init_worker, initargs=("large-v3-turbo",)) as executor:
+        print(f"⚙️  Multiprocessing Context: {context_name}")
+        mp_context = multiprocessing.get_context(context_name)
+        
+        # Passa API Key para workers
+        init_args = ("large-v3-turbo", args.api_key)
+        
+        with ProcessPoolExecutor(max_workers=args.workers, mp_context=mp_context, initializer=init_worker, initargs=init_args) as executor:
             future_to_file = {executor.submit(process_file_wrapper, f): f for f in files_to_process}
             
             completed_count = 0
@@ -175,9 +193,9 @@ def main():
     finally:
         save_results()
         total_time = (datetime.now() - start_time_all).total_seconds()
-        print(f"\nExample Concluído! Tempo total: {total_time:.1f}s")
+        print(f"\nExemplo Concluído! Tempo total: {total_time:.1f}s")
         if completed_count > 0:
-            print(f"⚡ Média: {total_time/completed_count:.2f}s/arquivo (com paralelismo)")
+            print(f"⚡ Média: {total_time/completed_count:.2f}s/arquivo (com paralelismo {args.workers}x)")
         
         # Gerar Relatórios Finais Automaticamente
         print("\n📊 Gerando Relatórios Executive...")

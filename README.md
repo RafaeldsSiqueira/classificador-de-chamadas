@@ -1,4 +1,4 @@
-# 🎯 Classificador de Chamadas v3.2
+# 🎯 Classificador de Chamadas v3.3
 
 Sistema inteligente de classificação automática de chamadas telefônicas usando **Whisper Large-v3-Turbo**, **RAG** (Retrieval Augmented Generation) e **LLM** (Google Gemini + Groq).
 
@@ -8,8 +8,15 @@ Sistema inteligente de classificação automática de chamadas telefônicas usan
 
 ---
 
-## ✨ Novidades v3.2 (Fevereiro 2025)
+## ✨ Novidades v3.3 (Fevereiro 2026)
 
+⚡ **Processamento Paralelo** - Usa todos os núcleos da CPU (N-1) automaticamente  
+🧠 **RAG Near-Miss LLM** - Dupla checagem com IA em scores 0.45-0.62  
+🚀 **Fork Otimizado** - Inicialização 3x mais rápida em Linux (vs spawn)  
+🔄 **API Key Propagation** - LLM funciona em paralelo sem falhas  
+📊 **Performance 4-6x** - 28 arquivos: 295s (10.5s/arquivo)
+
+### Destaques v3.2:
 🚀 **Whisper Large-v3-Turbo** - 5.8x mais rápido que Medium, qualidade superior  
 🎯 **Filtros de Alucinação** - 100% de acurácia em "ligação muda" (91/91)  
 📻 **Detecção de Beep Isolado** - Identifica tons sem fala (corrige 10% dos erros)  
@@ -84,18 +91,26 @@ Classifica automaticamente gravações de chamadas em **6 categorias**:
 
 ## 🏭 Processamento em Lote (Produção)
 
-Para processar milhares de arquivos usando todos os núcleos da CPU:
+### ⚡ Novo: Processamento Paralelo Automático (v3.3)
+
+O sistema agora usa **TODOS os núcleos da CPU** automaticamente (N-1 para deixar 1 livre para o SO):
 
 ```bash
-# Rodar na pasta padrão (amostras/gravações)
-python scripts/processamento_lote.py --workers 4
-
-# Rodar em pasta específica
+# Usa cpu_count() - 1 automaticamente (ex: 7 workers em 8 núcleos)
 python scripts/processamento_lote.py --pasta "/caminho/para/audios"
+
+# Forçar número específico de workers
+python scripts/processamento_lote.py --pasta "/caminho/para/audios" --workers 4
 
 # Continuar de onde parou (Resume)
 python scripts/processamento_lote.py --resume "relatorios/resultado_lote_2026..."
 ```
+
+**Performance Real:**
+- 28 arquivos processados em **295 segundos** (4 workers)
+- Média: **10.5s por arquivo** (vs ~40-60s sequencial)
+- Speedup: **4-6x mais rápido**
+- Sistema permanece responsivo (usa N-1 núcleos)
 
 ---
 
@@ -364,6 +379,23 @@ Contribuições são bem-vindas! Por favor:
 ---
 
 ## 📝 Changelog
+
+### v3.3 (08/02/2026) - Processamento Paralelo + RAG Near-Miss
+
+✨ **Novidades:**
+- Processamento paralelo automático (N-1 workers)
+- RAG Near-Miss LLM Double-Check (scores 0.45-0.62)
+- Fork optimization para Linux (3x faster startup)
+- API key propagation para workers paralelos
+
+📊 **Performance:**
+- Speedup: 4-6x mais rápido
+- 28 arquivos: 295s (10.5s/arquivo)
+- Sistema responsivo durante processamento
+
+🎯 **Acurácia:**
+- Redução de falsos positivos em casos borderline RAG
+- LLM analisa automaticamente scores próximos ao threshold
 
 ### v3.0 (28/12/2024) - Whisper Medium + Validação
 

@@ -848,26 +848,19 @@ class CallClassifier:
                      classificacao_especifica, conf_tipo = self.extract_classification_from_rag_match(rag_match, text_normalized)
                      
                      # Define resultado com classificação específica e metadados
-                     result["classificacao"] = "ATENDIMENTO DE PADRÃO CONHECIDO"
-                     result["padrao_identificado"] = classificacao_especifica
-                     result["metodo"] = "RAG"
+                     result["classificacao"] = classificacao_especifica.upper()
+                     result["metodo"] = f"RAG ({pattern_name})"
                      result["origem_conhecida"] = True
                      result["candidato_rag"] = False
-                     result["confianca_rag"] = rag_score
-                     result["confianca_tipo"] = conf_tipo
-                     result["detalhes"] = f"RAG Match (validado): {pattern_name} (Score: {rag_score:.2f}) → {classificacao_especifica}"
-                     result["padrao_rag"] = pattern_name
-                     # Passa pela normalização para garantir formato consistente
+                     result["detalhes"] = f"RAG SEMANTIC MATCH: {pattern_name} (Score: {rag_score:.2f} - Conf: {conf_tipo:.2f})"
                      return self.normalize_result(result)
-            # Log quando está próximo mas não passou (para análise/LLM)
-            elif rag_score >= 0.50:
-                pattern_name = rag_match['padrao'] if rag_match else "Desconhecido"
+            
+            # NOVO: Logar "Near-Miss" se score relevante (> 0.45) mas abaixo do threshold
+            elif rag_match and rag_score > 0.45:
+                pattern_name = rag_match['padrao']
                 print(f"   ⚠️  RAG Near-Miss: Score {rag_score:.3f} (abaixo de threshold 0.62) - ESCALANDO PARA LLM")
-                
-                # ESCALAÇÃO PARA LLM
-                result["requer_auditoria"] = True
-                result["motivo_auditoria"] = f"RAG Near-Miss (Score: {rag_score:.2f}) - Possível padrão: '{pattern_name}'. Requer validação LLM."
-                result["padrao_rag"] = pattern_name
+                result["detalhes"] += f" [RAG Near-Miss: {pattern_name} ({rag_score:.3f})]"
+
 
 
         # Se der match aqui, sobrescreve qualquer beep

@@ -211,6 +211,11 @@ Responda APENAS em JSON válido:
         if "RAG SEMANTIC MATCH" in detalhes_upper or "RAG HIT" in detalhes_upper:
             should_skip = True
         
+        # NOVO: Se detectar "RAG Near-Miss", FORÇAR LLM (bypass skip)
+        if "RAG NEAR-MISS" in detalhes_upper:
+            should_skip = False
+            print(f"   🔍 RAG Near-Miss detectado - FORÇANDO análise via LLM")
+        
         if should_skip:
             # Já foi classificado com alta confiança (RAG, regras, etc) - não precisa LLM
             return result
