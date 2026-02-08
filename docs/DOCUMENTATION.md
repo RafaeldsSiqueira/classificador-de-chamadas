@@ -227,6 +227,51 @@ Para detalhes profundos sobre bugs antigos corrigidos (RAG Metadata overwrites, 
 2.  **Dashboard Crash:** Assinatura incorreta em `generate_report`. (Corrigido)
 3.  **RAG Rebuild:** Script de reconstrução 100% funcional com 23 padrões iniciais.
 
+### 8. Sistema de Detecção de Silêncio (Classificação Técnica)
+
+O sistema diferencia silêncio técnico absoluto de silêncio "ativo" (linha aberta sem fala).
+
+#### **LIGAÇÃO MUDA** (Silêncio Absoluto)
+**Definição:** Áudio SEM conteúdo útil - Silêncio absoluto ou ruído técnico mínimo.
+
+**Características Técnicas:**
+```python
+RMS < 0.01
+# Subdivisões:
+# - RMS < 0.002: Silêncio técnico absoluto
+# - 0.002 <= RMS < 0.01: Ruído mínimo (sem fala)
+```
+
+**Comportamento:** Não transcreve (economiza processamento).
+
+#### **CLIENTE MUDO** (Silêncio Ativo)
+**Definição:** Linha ATIVA (tem "ar") mas cliente NÃO FALA.
+
+**Características Técnicas:**
+```python
+0.01 < RMS < 0.05  # Há presença de áudio
+is_silence = True  # Mas sem fala detectada
+```
+
+**Subdivisões por Duração:**
+| Duração | Classificação | Interpretação |
+|---------|---------------|---------------|
+| ≤ 2.5s | FALHA DE SINAL | Chamada rejeitada ou falha rápida |
+| 2.5s - 8.0s | CLIENTE MUDO / DELAY | Cliente não responde após atender |
+| ≥ 9.5s | LINHA PRESA | Chamada ficou aberta sem interação |
+
+**Regra Melhorada (Threshold Adaptativo):**
+```python
+if rms < 0.01:
+    classificacao = "LIGAÇÃO MUDA"  # Silêncio técnico
+elif rms < 0.07 and not clean_text:
+    classificacao = "LIGAÇÃO MUDA"  # Ruído sem fala (alucinação filtrada)
+elif clean_text:
+    classificacao = <analisa contexto>  # Tem fala real
+else:
+    classificacao = "CLIENTE MUDO"  # RMS alto sem fala
+```
+
 ---
 
 ## 📊 Sistema de Metadados
