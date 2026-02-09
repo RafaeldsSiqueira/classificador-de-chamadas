@@ -1,5 +1,6 @@
 import os
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 import requests
 import json
 from classifier import CallClassifier
@@ -23,11 +24,17 @@ class SmartCallClassifier(CallClassifier):
             print("⚠️ AVISO: GEMINI_API_KEY não encontrada. A análise inteligente será pulada.")
             self.llm_enabled = False
         else:
-            genai.configure(api_key=self.api_key)
-            # Usando Gemini 2.5 Flash (Versão mais recente disponível na sua conta)
-            self.llm_model = genai.GenerativeModel('gemini-2.5-flash')
-            self.llm_enabled = True
-            print("✅ Modo Inteligente (LLM) Ativado!")
+            try:
+                # SDK v1+ Client
+                self.client = genai.Client(api_key=self.api_key)
+                # Modelo definido na chamada (stateless)
+                self.model_name = "gemini-2.5-flash-lite" 
+                self.llm_enabled = True
+                print(f"✅ Modo Inteligente (LLM) Ativado! Modelo: {self.model_name}")
+            except Exception as e:
+                print(f"❌ Erro ao inicializar client Gemini: {e}")
+                self.llm_enabled = False
+
             if self.groq_api_key:
                 print("✅ Fallback Ativado: Groq (Llama 3)")
 
@@ -39,7 +46,11 @@ class SmartCallClassifier(CallClassifier):
         before_sleep=lambda retry_state: print(f"⚠️ Erro no Gemini (Tentativa {retry_state.attempt_number})...")
     )
     def _call_gemini_with_retry(self, prompt):
-        return self.llm_model.generate_content(prompt)
+        # Chamada atualizada SDK v1+
+        return self.client.models.generate_content(
+            model=self.model_name,
+            contents=prompt
+        )
 
     def analyze_with_llm(self, text, duration=0.0, rms=0.0, is_beep=False):
         if not self.llm_enabled:
@@ -216,9 +227,17 @@ Responda APENAS em JSON válido:
             should_skip = False
             print(f"   🔍 RAG Near-Miss detectado - FORÇANDO análise via LLM")
         
-        if should_skip:
+        
+        # NOVO: Verifica se há flag force_llm (edge cases que DEVEM passar pelo LLM)
+        force_llm = result.get("force_llm", False)
+        
+        if should_skip and not force_llm:
             # Já foi classificado com alta confiança (RAG, regras, etc) - não precisa LLM
             return result
+        
+        if force_llm:
+            print(f"   🔥 force_llm=True detectado - FORÇANDO análise LLM mesmo com classificação prévia")
+
 
         # Se temos texto e o modo inteligente está ativo, refinamos a classificação
         if self.llm_enabled and result["transcricao"]:
@@ -495,13 +514,20 @@ Responda APENAS em JSON válido:
         else:
             # Gerar CSV (Cabeçalho APENAS se arquivo não existir ou estiver vazio)
             import csv
-            fieldnames = ['arquivo', 'classificacao', 'detalhes', 'transcricao', 'caminho_completo', 'duracao', 'rms', 'is_beep']
+            # Adicionado campos extras para paridade com classifier.py e suporte ao relatório Excel completo
+            fieldnames = [
+                'arquivo', 'classificacao', 'subcategoria', 'detalhes', 
+                'transcricao', 'transcricao_original', 'caminho_completo', 
+                'duracao', 'rms', 'is_beep', 'padrao_rag', 'metodo',
+                'num_speakers', 'trocas_turno', 'origem_conhecida',
+                'candidato_rag', 'requer_auditoria', 'motivo_auditoria', 'force_llm'
+            ]
             
             file_exists = os.path.exists(output_csv) and os.path.getsize(output_csv) > 0
             
             if not file_exists:
                 with open(output_csv, 'w', newline='', encoding='utf-8') as csvfile:
-                    writer = csv.DictWriter(csvfile, fieldnames=fieldnames, extrasaction='ignore')
+                    writer = csv.DictWriter(csvfile, fieldnames=fieldnames, extrasaction='ignore', restval='')
                     writer.writeheader()
             
             for i, f in enumerate(files_to_process):
@@ -561,6 +587,30 @@ Responda APENAS em JSON válido:
                     print(f"   ✅ Relatórios copiados para: {base_organized_dir}")
             except Exception as e:
                 print(f"   ⚠️ Falha ao copiar relatórios para pasta organizada: {e}")
+            
+            # Chama AI Reviewer automaticamente
+            try:
+                print("\n🧠 Iniciando revisão automática via IA...")
+                import subprocess
+                import sys
+                reviewer_script = "scripts/ai_reviewer.py"
+                if not os.path.exists(reviewer_script):
+                    reviewer_script = "../scripts/ai_reviewer.py"
+                
+                if os.path.exists(reviewer_script):
+                    # Usa o CSV na pasta organizada
+                    csv_in_organized = os.path.join(base_organized_dir, csv_filename)
+                    subprocess.run([sys.executable, reviewer_script, csv_in_organized], check=False)
+                    
+                    # Move o review gerado para a pasta organizada (se ainda não estiver lá)
+                    review_name = f"REVIEW_IA_{csv_filename.replace('.csv', '.md')}"
+                    review_path = os.path.join(base_organized_dir, review_name)
+                    if os.path.exists(review_path):
+                        print(f"   ✅ Review IA gerado: {review_name}")
+                else:
+                    print(f"   ⚠️ Script ai_reviewer.py não encontrado.")
+            except Exception as e:
+                print(f"   ⚠️ Erro ao executar AI Reviewer: {e}")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Classificador Inteligente com LLM")

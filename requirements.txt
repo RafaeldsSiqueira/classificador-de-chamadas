@@ -3,3 +3,4 @@ numpy
 faster-whisper
 scipy
 soundfile
+google-genai

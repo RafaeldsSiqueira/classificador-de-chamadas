@@ -3,7 +3,8 @@ import json
 import numpy as np
 import os
 import hashlib
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 from dotenv import load_dotenv
 import itertools
 import time
@@ -16,20 +17,31 @@ keys = [os.getenv("GEMINI_API_KEY"), os.getenv("GEMINI_API_KEY_2"), os.getenv("G
 keys = [k for k in keys if k]
 key_cycle = itertools.cycle(keys)
 
-def configure_genai(key):
-    genai.configure(api_key=key)
+# Client global (será atualizado na rotação)
+current_client = None
+current_key = None
 
-if keys:
+def get_next_client():
+    global current_client, current_key
+    if not keys:
+        return None
     current_key = next(key_cycle)
-    configure_genai(current_key)
-else:
-    current_key = None
+    try:
+        current_client = genai.Client(api_key=current_key)
+        return current_client
+    except Exception as e:
+        print(f"Erro ao configurar client GenAI: {e}")
+        return None
+
+# Inicializa primeiro client
+if keys:
+    get_next_client()
 
 # Cache directory
 CACHE_DIR = "cache/embeddings"
 
 class RagSearchEngine:
-    def __init__(self, vector_store_path="vector_store.json"):
+    def __init__(self, vector_store_path="data/vector_store.json"):
         self.vector_store_path = vector_store_path
         self.kb = []
         self.cache_hits = 0
@@ -54,7 +66,7 @@ class RagSearchEngine:
 
     def get_embedding(self, text):
         """Obtém embedding com cache local"""
-        global current_key
+        global current_client
         if not keys: return None
         
         # Verifica cache primeiro
@@ -73,13 +85,21 @@ class RagSearchEngine:
         max_retries = len(keys) * 2
         for attempt in range(max_retries):
             try:
-                # Modelo atualizado
-                result = genai.embed_content(
-                    model="models/text-embedding-004",
-                    content=text,
-                    task_type="retrieval_query"
+                if not current_client:
+                    get_next_client()
+                    
+                # Modelo atualizado (SDK v1+) com MRL para 768 dimensões
+                result = current_client.models.embed_content(
+                    model="gemini-embedding-001",
+                    contents=text,
+                    config=types.EmbedContentConfig(output_dimensionality=768)
                 )
-                embedding = result['embedding']
+                
+                # Extrai embedding do novo formato de resposta
+                if result.embeddings:
+                    embedding = result.embeddings[0].values
+                else:
+                    return None
                 
                 # Salva no cache
                 try:
@@ -93,10 +113,10 @@ class RagSearchEngine:
                 
                 return embedding
             except Exception as e:
-                if "ResourceExhausted" in str(e) or "429" in str(e):
-                    print(f"⚠️ RAG Search: Cota excedida na chave ...{current_key[-4:]}. Trocando...")
-                    current_key = next(key_cycle)
-                    configure_genai(current_key)
+                error_msg = str(e)
+                if "429" in error_msg or "ResourceExhausted" in error_msg:
+                    print(f"⚠️ RAG Search: Cota excedida na chave. Trocando...")
+                    get_next_client()
                     time.sleep(1)
                 else:
                     print(f"RAG Embed Error: {e}")
@@ -115,10 +135,6 @@ class RagSearchEngine:
         best_score = -1.0
         
         # Busca linear (Brute force - rápido para N < 10.000)
-        # cosseno similarity = dot(A, B) / (norm(A)*norm(B))
-        # As APIs do Google geralmente já retornam unit vectors? 
-        # Vamos assumir que sim ou calcular completo.
-        
         vec_a = np.array(query_vec)
         norm_a = np.linalg.norm(vec_a)
         
@@ -126,6 +142,9 @@ class RagSearchEngine:
             vec_b = np.array(item['embedding'])
             norm_b = np.linalg.norm(vec_b)
             
+            if norm_a == 0 or norm_b == 0:
+                continue
+                
             score = np.dot(vec_a, vec_b) / (norm_a * norm_b)
             
             if score > best_score:
@@ -142,5 +161,8 @@ if __name__ == "__main__":
     rag = RagSearchEngine()
     # Simula uma frase que não é exata mas é parecida com algum padrão
     test_text = "Sua chamada está sendo encaminhada para a caixa postal 13" 
-    match, score = rag.search(test_text)
-    print(f"Match: {match['padrao'] if match else 'None'} (Score: {score:.4f})")
+    try:
+        match, score = rag.search(test_text)
+        print(f"Match: {match['padrao'] if match else 'None'} (Score: {score:.4f})")
+    except Exception as e:
+        print(f"Erro no teste: {e}")

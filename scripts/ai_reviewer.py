@@ -14,12 +14,10 @@ Uso:
 import os
 import sys
 import pandas as pd
-import google.generativeai as genai
+from google import genai
 from dotenv import load_dotenv
 import argparse
 from datetime import datetime
-
-# Carrega variáveis de ambiente
 import requests
 import json
 
@@ -31,8 +29,11 @@ def configure_genai():
     if not api_key:
         print("❌ Erro: GEMINI_API_KEY não encontrada no arquivo .env")
         return None
-    genai.configure(api_key=api_key)
-    return genai.GenerativeModel('gemini-2.5-flash')
+    try:
+        return genai.Client(api_key=api_key)
+    except Exception as e:
+        print(f"❌ Erro ao configurar Client Gemini: {e}")
+        return None
 
 def call_groq_fallback(prompt):
     """Fallback para Groq (Llama 3) quando Gemini falhar"""
@@ -48,7 +49,7 @@ def call_groq_fallback(prompt):
     }
     data = {
         "messages": [{"role": "user", "content": prompt}],
-        "model": "llama3-70b-8192",
+        "model": "llama-3.3-70b-versatile",
         "temperature": 0.2
     }
     
@@ -65,8 +66,9 @@ def call_groq_fallback(prompt):
 def load_data(csv_path):
     try:
         df = pd.read_csv(csv_path)
-        # Garante colunas necessárias
-        for col in ['classificacao', 'transcricao', 'duracao', 'detalhes']:
+        # Garante colunas necessárias (incluindo novos campos v3.3)
+        cols_to_check = ['classificacao', 'transcricao', 'duracao', 'detalhes', 'padrao_rag', 'subcategoria', 'metodo']
+        for col in cols_to_check:
             if col not in df.columns:
                 df[col] = ""
         return df
@@ -88,7 +90,8 @@ def select_audit_samples(df):
             "tipo": "HUMANO (Auditoria Prioritária)",
             "transcricao": row['transcricao'],
             "duracao": row['duracao'],
-            "arquivo": row.get('arquivo', 'N/A')
+            "arquivo": row.get('arquivo', 'N/A'),
+            "metodo": row.get('metodo', 'N/A')
         })
 
     # 2. IA / INCERTEZA (Onde o modelo teve dúvida)
@@ -98,7 +101,10 @@ def select_audit_samples(df):
             "tipo": "INCERTEZA IA",
             "transcricao": row['transcricao'],
             "detalhes": row['detalhes'],
-            "arquivo": row.get('arquivo', 'N/A')
+            "arquivo": row.get('arquivo', 'N/A'),
+            "metodo": row.get('metodo', 'N/A'),
+            "padrao_rag": row.get('padrao_rag', 'N/A'),
+            "subcategoria": row.get('subcategoria', 'N/A')
         })
 
     # 3. MÁQUINA (Amostragem para verificar padrão)
@@ -107,7 +113,10 @@ def select_audit_samples(df):
         samples.append({
             "tipo": "MÁQUINA (Amostra)",
             "transcricao": row['transcricao'],
-            "arquivo": row.get('arquivo', 'N/A')
+            "arquivo": row.get('arquivo', 'N/A'),
+            "metodo": row.get('metodo', 'N/A'),
+            "padrao_rag": row.get('padrao_rag', 'N/A'),
+            "subcategoria": row.get('subcategoria', 'N/A')
         })
         
     # 4. SILÊNCIO/MUDO (Verificar se não há fala perdida)
@@ -119,7 +128,8 @@ def select_audit_samples(df):
             "tipo": "MUDO LONGO (Suspeito)",
             "transcricao": row['transcricao'], # Espera-se vazio, mas vai que...
             "duracao": row['duracao'],
-            "arquivo": row.get('arquivo', 'N/A')
+            "arquivo": row.get('arquivo', 'N/A'),
+            "metodo": row.get('metodo', 'N/A')
         })
 
     return samples
@@ -134,8 +144,12 @@ def generate_executive_report(model, df, samples, output_path):
     for s in samples:
         samples_text += f"- [{s['tipo']}] Arquivo: {s['arquivo']} | Duração: {s.get('duracao', '?')}s\n"
         samples_text += f"  Transcrição: \"{s.get('transcricao', '')}\"\n"
+        if 'padrao_rag' in s and s['padrao_rag']:
+            samples_text += f"  Padrão RAG: {s['padrao_rag']} (Subcat: {s.get('subcategoria', '')})\n"
         if 'detalhes' in s:
             samples_text += f"  Detalhes: {s['detalhes']}\n"
+        if 'metodo' in s and s['metodo']:
+            samples_text += f"  Método: {s['metodo']}\n"
         samples_text += "\n"
 
     prompt = f"""
@@ -179,9 +193,13 @@ Seja direto, profissional e orientado a dados. Não invente dados que não estã
     report_content = None
     
     # Tenta Gemini
+    # Tenta Gemini
     if model:
         try:
-            response = model.generate_content(prompt)
+            response = model.models.generate_content(
+                model='gemini-2.5-flash-lite',
+                contents=prompt
+            )
             report_content = response.text
         except Exception as e:
             print(f"❌ Erro ao gerar relatório com Gemini: {e}")

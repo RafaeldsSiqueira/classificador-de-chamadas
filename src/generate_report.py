@@ -208,9 +208,13 @@ def generate_report(csv_path):
                 method_idx += 1
         
         # MELHORIA v3.1: Breakdown de Padrões RAG
-        # Extrai nome do padrão de "RAG Match: padrao202 (Score: 0.78)"
-        import re
-        df['padrao_rag_extraido'] = df['detalhes'].str.extract(r'(padrao\d+)', expand=False)
+        # Se tiver coluna dedicada (v3.3+), usa ela. Se não, extrai de detalhes.
+        if 'padrao_rag' in df.columns:
+             df['padrao_rag_extraido'] = df['padrao_rag'].replace('nan', '').replace('', None)
+        else:
+             # Extrai nome do padrão de "RAG Match: padrao202 (Score: 0.78)"
+             import re
+             df['padrao_rag_extraido'] = df['detalhes'].str.extract(r'(padrao\d+)', expand=False)
         
         rag_breakdown = df['padrao_rag_extraido'].value_counts().head(10)
         if len(rag_breakdown) > 0:

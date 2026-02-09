@@ -848,11 +848,13 @@ class CallClassifier:
                      classificacao_especifica, conf_tipo = self.extract_classification_from_rag_match(rag_match, text_normalized)
                      
                      # Define resultado com classificação específica e metadados
-                     result["classificacao"] = classificacao_especifica.upper()
+                     result["classificacao"] = "PADRÃO CONHECIDO"
+                     result["subcategoria"] = classificacao_especifica.upper()  # Tipo específico
+                     result["padrao_rag"] = pattern_name  # ID do padrão
                      result["metodo"] = f"RAG ({pattern_name})"
                      result["origem_conhecida"] = True
                      result["candidato_rag"] = False
-                     result["detalhes"] = f"RAG SEMANTIC MATCH: {pattern_name} (Score: {rag_score:.2f} - Conf: {conf_tipo:.2f})"
+                     result["detalhes"] = f"RAG SEMANTIC MATCH: {pattern_name} (Score: {rag_score:.2f} - Conf: {conf_tipo:.2f}) - Tipo: {classificacao_especifica}"
                      return self.normalize_result(result)
             
             # NOVO: Logar "Near-Miss" se score relevante (> 0.45) mas abaixo do threshold
@@ -892,18 +894,21 @@ class CallClassifier:
             elif clean_text_check and 1 <= len(clean_text_check) <= 20:
                 # EDGE CASE: Transcrição curta (ex: "alô", "oi", "abertura", "boa noite")
                 # Pode ser humano OU máquina - ESCALAR PARA LLM
-                result["classificacao"] = "ATENDIMENTO DE MÁQUINA"  # Classificação padrão
+                result["classificacao"] = "ATENDIMENTO DE MÁQUINA"  # Classificação padrão (será refinada pelo LLM)
                 result["metodo"] = "Heurística"
                 result["origem_conhecida"] = False
                 result["candidato_rag"] = True
                 result["detalhes"] = f"{beep_details} + Texto curto ambíguo: '{clean_text_check}'"
                 
-                # Marca para auditoria + possível escalação LLM
+                # Marca para auditoria + FORÇA análise LLM
                 result["requer_auditoria"] = True
                 result["motivo_auditoria"] = f"Transcrição ambígua ('{clean_text_check}') - pode ser humano ou máquina. Requer análise LLM."
+                result["force_llm"] = True  # ✅ NOVO: Flag para forçar LLM mesmo com classificação final
                 print(f"   ⚠️  EDGE CASE: Transcrição curta '{clean_text_check}' - Marcado para LLM/Auditoria")
                 
-                return self.normalize_result(result)
+                # NÃO retorna aqui - deixa continuar para SmartCallClassifier processar
+                # return self.normalize_result(result)  # ❌ REMOVIDO
+
             else:
                 # Tem Beep mas não tem fala relevante.
                 # Assumimos que é sinalização de rede ou ruído tonal.
@@ -1230,8 +1235,48 @@ class CallClassifier:
 
         # Organização opcional dos arquivos por classificação
         if organize:
-            base_organized_dir = os.path.join(output_dir or ".", "arquivos_organizados")
-            self.organize_files(results, base_organized_dir)
+            # NOVO: Cria uma pasta única para todo o lote (CSV + Excel + Review + Gravações)
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            batch_folder = os.path.join(output_dir or "relatorios", f"lote_{timestamp}")
+            os.makedirs(batch_folder, exist_ok=True)
+            
+            # Move/copia CSV para a pasta do lote
+            csv_basename = os.path.basename(output_csv)
+            new_csv_path = os.path.join(batch_folder, csv_basename)
+            shutil.copy2(output_csv, new_csv_path)
+            print(f"📁 Pasta do lote criada: {batch_folder}")
+            
+            # Gera Excel na pasta do lote
+            try:
+                from generate_report import generate_report
+                print("📊 Gerando dashboard Excel na pasta do lote...")
+                generate_report(new_csv_path)
+            except Exception as e:
+                print(f"⚠️ Aviso: Não foi possível gerar dashboard Excel: {e}")
+            
+            # Chama AI Reviewer salvando na pasta do lote
+            try:
+                print("\n🧠 Iniciando revisão automática via IA...")
+                reviewer_script = "scripts/ai_reviewer.py"
+                if not os.path.exists(reviewer_script):
+                    reviewer_script = "../scripts/ai_reviewer.py"
+                
+                if os.path.exists(reviewer_script):
+                    subprocess.run([sys.executable, reviewer_script, new_csv_path], check=False)
+                else:
+                    print(f"⚠️ Script ai_reviewer.py não encontrado.")
+            except Exception as e:
+                print(f"⚠️ Erro ao executar AI Reviewer: {e}")
+            
+            # Organiza gravações em subpastas por classificação
+            arquivos_dir = os.path.join(batch_folder, "arquivos_organizados")
+            self.organize_files(results, arquivos_dir)
+            
+            print(f"\n✅ Lote completo salvo em: {batch_folder}")
+            print(f"   📄 CSV: {csv_basename}")
+            print(f"   📊 Excel: Relatorio_Auditoria_*.xlsx")
+            print(f"   📝 Review IA: REVIEW_IA_*.md")
+            print(f"   📂 Gravações: arquivos_organizados/")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Classificador de Chamadas")

@@ -24,6 +24,15 @@ Exemplos:
 import sys
 import os
 
+# 🔄 Auto-ativação do venv (Se existir e não estiver ativo)
+venv_python = os.path.join(os.path.dirname(__file__), "venv", "bin", "python")
+if os.path.exists(venv_python) and os.path.abspath(sys.executable) != os.path.abspath(venv_python):
+    print(f"🔄 Ativando ambiente virtual: {venv_python}...")
+    try:
+        os.execv(venv_python, [venv_python] + sys.argv)
+    except Exception as e:
+        print(f"⚠️  Falha ao ativar venv, tentando com python atual: {e}")
+
 # Adiciona diretório scripts ao path
 sys.path.append(os.path.join(os.path.dirname(__file__), 'scripts'))
 

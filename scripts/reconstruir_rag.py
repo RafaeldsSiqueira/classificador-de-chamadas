@@ -10,7 +10,8 @@ import os
 import json
 import shutil
 from faster_whisper import WhisperModel
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 from dotenv import load_dotenv
 import time
 
@@ -26,7 +27,12 @@ class RAGBuilder:
         
         # Google Gemini para embeddings
         print("Configurando Gemini...")
-        genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
+        self.api_key = os.getenv("GEMINI_API_KEY")
+        if self.api_key:
+            self.client = genai.Client(api_key=self.api_key)
+        else:
+            print("❌ GEMINI_API_KEY não encontrada!")
+            self.client = None
         
         self.rag_data = []
     
@@ -42,13 +48,16 @@ class RAGBuilder:
     
     def gerar_embedding(self, text):
         """Gera embedding usando Google Gemini"""
+        if not self.client:
+            return None
+            
         try:
-            result = genai.embed_content(
-                model="models/text-embedding-004",
-                content=text,
-                task_type="retrieval_document"
+            result = self.client.models.embed_content(
+                model="gemini-embedding-001",
+                contents=text,
+                config=types.EmbedContentConfig(output_dimensionality=768)
             )
-            return result['embedding']
+            return result.embeddings[0].values
         except Exception as e:
             print(f"   ❌ Erro ao gerar embedding: {e}")
             return None
@@ -142,7 +151,7 @@ class RAGBuilder:
             print(f"   ❌ Falha ao gerar embedding")
             return False
     
-    def salvar(self, output_path="vector_store.json"):
+    def salvar(self, output_path="data/vector_store.json"):
         """Salva RAG no arquivo"""
         print(f"\n💾 Salvando RAG em: {output_path}")
         
@@ -178,9 +187,9 @@ def modo_interativo():
     print("\nDigite 'sair' a qualquer momento para finalizar\n")
     
     # Carrega RAG existente se houver
-    if os.path.exists('vector_store.json'):
+    if os.path.exists('data/vector_store.json'):
         try:
-            with open('vector_store.json', 'r') as f:
+            with open('data/vector_store.json', 'r') as f:
                 builder.rag_data = json.load(f)
             print(f"✅ RAG existente carregado ({len(builder.rag_data)} padrões)")
         except:
@@ -237,7 +246,7 @@ if __name__ == "__main__":
                        help='Modo: auto (a partir dos áudios) ou manual (interativo)')
     parser.add_argument('--pasta', default='Audio de atendimento de padrão conhecido',
                        help='Pasta com os áudios organizados por padrão')
-    parser.add_argument('--output', default='vector_store.json',
+    parser.add_argument('--output', default='data/vector_store.json',
                        help='Arquivo de saída')
     
     args = parser.parse_args()
