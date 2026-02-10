@@ -29,7 +29,7 @@ python scripts/processamento_lote.py --resume "relatorios/resultado_lote_2026...
 
 **Argumentos:**
 - `--pasta`: Pasta com áudios para processar
-- `--workers`: Número de processos paralelos (default: N-1 CPUs)
+- `--workers`: Número de processos paralelos (default: 70% das CPUs - Safe Limit)
 - `--output`: Nome personalizado do relatório CSV
 - `--organize`: Organiza áudios em pastas por classificação
 - `--resume`: Retoma processamento a partir de relatório parcial

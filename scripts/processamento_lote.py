@@ -59,9 +59,31 @@ def process_file_wrapper(file_path):
     return res
 
 def main():
-    # Detecta CPU Count para default inteligente
-    cpu_cores = multiprocessing.cpu_count()
-    default_workers = max(1, cpu_cores - 1)  # Deixa 1 core livre para o SO
+    # Detecta CPU Count para default inteligente (75% da carga conforme solicitado)
+    # Limite seguro recomendado (Safe Cap) para evitar OOM (Out of Memory)
+    safe_limit = max(1, int(cpu_cores * 0.70))
+    default_workers = safe_limit
+
+    print(f"🖥️  System Resource Check: CPU={cpu_cores} Cores")
+    print(f"🛡️  Safe Worker Limit: {safe_limit} (70% Capacity Rule)")
+    
+    # --- LÓGICA DE ESCOLHA INTERATIVA (OPCIONAL/DEBUG) ---
+    # Descomente abaixo se quiser perguntar ao usuário a cada execução
+    # print(f"Quantos workers deseja usar? [Padrão recomendado: {safe_limit}]")
+    # try:
+    #     user_input = input(f"Digite o número (1-{cpu_cores}): ").strip()
+    #     if user_input:
+    #         chosen = int(user_input)
+    #         if 1 <= chosen <= cpu_cores:
+    #             default_workers = chosen
+    #             print(f"🔧 Usando {default_workers} workers conforme solicitado.")
+    #         else:
+    #             print(f"⚠️ Valor inválido. Usando padrão seguro: {default_workers}")
+    # except:
+    #     pass
+    # -----------------------------------------------------
+
+    print(f"🚀 Initializing with {default_workers} workers...")
 
     parser = argparse.ArgumentParser(description="Processamento Paralelo de Áudios (High Performance)")
     parser.add_argument("--pasta", default="/home/rafael/meu_classificador/amostras/gravações", help="Pasta com os áudios")
