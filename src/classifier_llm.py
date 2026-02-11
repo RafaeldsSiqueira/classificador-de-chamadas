@@ -12,17 +12,22 @@ from tenacity import retry, wait_exponential, stop_after_attempt, retry_if_excep
 load_dotenv()
 
 class SmartCallClassifier(CallClassifier):
-    def __init__(self, api_key=None, model_size="large-v3-turbo", device="cpu", compute_type="int8"):
+    def __init__(self, api_key=None, model_size="large-v3-turbo", device="cpu", compute_type="int8", use_groq_first=True):
         # Inicializa o classificador original (carrega Whisper, etc)
         super().__init__(model_size, device, compute_type)
         
         # Configura o Gemini
         self.api_key = api_key or os.getenv("GEMINI_API_KEY")
         self.groq_api_key = os.getenv("GROQ_API_KEY")
+        self.use_groq_first = use_groq_first
 
         if not self.api_key:
             print("⚠️ AVISO: GEMINI_API_KEY não encontrada. A análise inteligente será pulada.")
             self.llm_enabled = False
+            # Se não tem Gemini, mas tem Groq, força Groq
+            if self.groq_api_key:
+                 self.llm_enabled = True
+                 self.use_groq_first = True
         else:
             try:
                 # SDK v1+ Client
@@ -30,13 +35,16 @@ class SmartCallClassifier(CallClassifier):
                 # Modelo definido na chamada (stateless)
                 self.model_name = "gemini-2.5-flash-lite" 
                 self.llm_enabled = True
-                print(f"✅ Modo Inteligente (LLM) Ativado! Modelo: {self.model_name}")
+                print(f"✅ Modo Inteligente (LLM) Ativado! Modelo Backup: {self.model_name}")
             except Exception as e:
                 print(f"❌ Erro ao inicializar client Gemini: {e}")
                 self.llm_enabled = False
 
             if self.groq_api_key:
-                print("✅ Fallback Ativado: Groq (Llama 3)")
+                if self.use_groq_first:
+                    print("✅ Modo Turbo Ativado: Usando Groq (Llama 3) como PRIMEIRA OPÇÃO para classificação.")
+                else:
+                    print("✅ Fallback Ativado: Groq (Llama 3)")
 
     # Método interno com retry para o Gemini
     @retry(
@@ -53,8 +61,8 @@ class SmartCallClassifier(CallClassifier):
         )
 
     def analyze_with_llm(self, text, duration=0.0, rms=0.0, is_beep=False):
-        if not self.llm_enabled:
-            return None
+        if not self.llm_enabled and not (self.use_groq_first and self.groq_api_key):
+             return None
 
         # RAG Context (Few-Shot Learning)
         # Threshold 0.65 é mais permissivo para Few-Shot - mesmo similaridade parcial ajuda o LLM
@@ -99,18 +107,28 @@ Responda APENAS em JSON válido:
 {{ "categoria": "...", "confianca": "ALTA|MEDIA|BAIXA", "razao": "explicação detalhada" }}
 """
 
-        # Lógica de Circuit Breaker / Sticky Fallback
-        # Se o Fallback já estiver ativo (devido a falhas anteriores), usa Groq direto
+        # OPÇÃO 1: GROQ PRIMEIRO (Prioridade Máxima)
+        if self.use_groq_first and self.groq_api_key:
+             print("   ⚡ Enviando para Groq (Llama 3)...")
+             fallback_res = self.call_groq_fallback(prompt)
+             if fallback_res:
+                 return json.dumps(fallback_res)
+             else:
+                 print("   ⚠️ Groq falhou. Tentando Gemini como backup...")
+                 # Se falhar, cai para o bloco do Gemini abaixo (se tiver chave)
+                 if not self.api_key:
+                      return json.dumps({"categoria": "OUTRO", "razao": "Falha no Groq e sem Gemini", "confianca": "BAIXA"})
+
+        # Lógica de Circuit Breaker / Sticky Fallback (Legado)
         if getattr(self, "fallback_mode_active", False) and self.groq_api_key:
             print("⚡ Modo Fallback Ativo: Usando Groq direto.")
             fallback_res = self.call_groq_fallback(prompt)
             if fallback_res: 
                 return json.dumps(fallback_res)
             else:
-                # Se até o Fallback falhar, retornamos erro genérico para não travar
                 return json.dumps({"categoria": "OUTRO", "razao": "Falha total APIs IA", "confianca": "BAIXA"})
 
-        # Tenta Gemini (Principal)
+        # Tenta Gemini (Principal ou Backup)
         try:
             response = self._call_gemini_with_retry(prompt)
             return response.text.replace('```json', '').replace('```', '').strip()
@@ -118,9 +136,9 @@ Responda APENAS em JSON válido:
         except Exception as e:
             print(f"❌ Gemini falhou: {e}")
             
-            if self.groq_api_key:
+            # Se a estratégia era Gemini First e falhou, tenta Groq
+            if self.groq_api_key and not self.use_groq_first:
                 print("🛡️ ativando Fallback PERMANENTE: Groq (Llama 3)...")
-                # Ativa o modo sticky para as próximas chamadas não sofrerem delay
                 self.fallback_mode_active = True
                 
                 fallback_res = self.call_groq_fallback(prompt)
@@ -221,10 +239,12 @@ Responda APENAS em JSON válido:
         detalhes_upper = result.get("detalhes", "").upper()
         if "RAG SEMANTIC MATCH" in detalhes_upper or "RAG HIT" in detalhes_upper:
             should_skip = True
+            result["metodo"] = "RAG (Memória)" # Garante que apareça no CSV
         
         # NOVO: Se detectar "RAG Near-Miss", FORÇAR LLM (bypass skip)
         if "RAG NEAR-MISS" in detalhes_upper:
             should_skip = False
+            # Não define método aqui pois vai para LLM
             print(f"   🔍 RAG Near-Miss detectado - FORÇANDO análise via LLM")
         
         
@@ -297,6 +317,11 @@ Responda APENAS em JSON válido:
                     # Atualiza o resultado final
                     result["classificacao"] = f"IA: {final_result.get('categoria', 'ERRO')}"
                     result["detalhes"] = final_result.get("razao", "Sem razão") + f" (Conf: {final_result.get('confianca', '?')})"
+                    
+                    # CORREÇÃO DA COLUNA METODO:
+                    # Se usar Groq First, marca Groq. Se não, marca Gemini/IA Genérica.
+                    provider_name = "Groq (Llama 3)" if (self.use_groq_first and self.groq_api_key) else "Gemini Flash"
+                    result["metodo"] = f"Inteligência Artificial ({provider_name})"
                     
                     # Normaliza para os 5 padrões canônicos
                     return self.normalize_result(result)

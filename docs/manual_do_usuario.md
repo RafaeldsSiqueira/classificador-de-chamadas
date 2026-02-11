@@ -75,7 +75,7 @@ O sistema possui diferentes scripts para diferentes necessidades. Abaixo explica
 > **Use para:** Dia a dia, testes rápidos, poucos arquivos (< 100).
 Este é o script principal e mais atualizado. Ele processa um arquivo por vez (sequencial).
 ```bash
-python main.py /caminho/dos/audios --organize
+python3 main.py /caminho/dos/audios --organize
 ```
 
 ### 2. Processamento em Lote (`scripts/processamento_lote.py`)
@@ -85,18 +85,18 @@ Este script agora usa **todos os núcleos da CPU** (exceto um) para processar v�
 
 **Comando Básico (Automático):**
 ```bash
-python scripts/processamento_lote.py --pasta /caminho/dos/audios --organize
+python3 scripts/processamento_lote.py --pasta /caminho/dos/audios --organize
 ```
-*O sistema detectará quantos núcleos você tem (ex: 8) e usará 7 workers.*
+*O sistema detectará seus núcleos e usará 70% deles (Regra de Segurança) para evitar travamento do PC.*
 
 **Comando Avançado (Manual):**
 ```bash
-python scripts/processamento_lote.py --pasta /caminho/dos/audios --workers 4 --organize
+python3 scripts/processamento_lote.py --pasta /caminho/dos/audios --workers 4 --organize
 ```
 
-**Performance Esperada:**
-*   **Velocidade:** ~10 segundos por arquivo (média).
-*   **Exemplo:** 28 arquivos processados em **4.9 minutos** (vs 18 min antes).
+**Performance Esperada (Modo Turbo):**
+*   **Caixas Postais Conhecidas:** ~2 a 3 segundos por arquivo (Diarização pulada).
+*   **Humanos/Dúvida:** ~30 a 40 segundos (Diarização ativa para segurança).
 
 ### 3. Manutenção do RAG (`scripts/reconstruir_rag.py`)
 > **Use para:** Atualizar a memória do sistema quando receber novos exemplos de anúncios de operadora.
@@ -107,7 +107,7 @@ Os áudios aprendidos ficam em: `Audio de atendimento de padrão conhecido/<nome
 
 **Comando:**
 ```bash
-python scripts/reconstruir_rag.py
+python3 scripts/reconstruir_rag.py
 ```
 *Isso atualiza o arquivo `vector_store.json`, que é o cérebro do sistema.*
 
@@ -123,7 +123,7 @@ Se você desconfia que na pasta `Audio de atendimento de padrão conhecido` tem 
 
 **Comando:**
 ```bash
-python scripts/limpar_padroes_humanos.py padrao983
+python3 scripts/limpar_padroes_humanos.py padrao983
 ```
 *(Substitua `padrao983` pelo nome da pasta que você quer auditar)*.
 

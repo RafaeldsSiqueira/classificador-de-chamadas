@@ -28,7 +28,8 @@ def init_worker(model_size, api_key=None):
         logging.getLogger("speechbrain").setLevel(logging.ERROR)
         
         # Passa a API Key para o worker ter acesso ao LLM
-        classifier = SmartCallClassifier(model_size=model_size, api_key=api_key)
+        # ATENÇÃO: use_groq_first=True define Groq como padrão para classificação (Speed/Reliability)
+        classifier = SmartCallClassifier(model_size=model_size, api_key=api_key, use_groq_first=True)
     except Exception as e:
         print(f"❌ Erro ao inicializar worker {os.getpid()}: {e}")
 
@@ -59,7 +60,9 @@ def process_file_wrapper(file_path):
     return res
 
 def main():
-    # Detecta CPU Count para default inteligente (75% da carga conforme solicitado)
+    # Detecta CPU Count (Usa os.cpu_count que é mais robusto, fallback 1)
+    cpu_cores = os.cpu_count() or 1
+    
     # Limite seguro recomendado (Safe Cap) para evitar OOM (Out of Memory)
     safe_limit = max(1, int(cpu_cores * 0.70))
     default_workers = safe_limit
@@ -280,8 +283,15 @@ def main():
                     shutil.copy2(output_file, os.path.join(base_organized_dir, os.path.basename(output_file)))
                     if xlsx_path and os.path.exists(xlsx_path):
                         shutil.copy2(xlsx_path, os.path.join(base_organized_dir, os.path.basename(xlsx_path)))
-                except:
-                    pass
+                    
+                    # Copia todos os relatórios Markdown gerados (Técnico, QA, etc)
+                    import glob
+                    md_reports = glob.glob(os.path.join(output_dir, f"REVIEW_IA_*{timestamp}*.md"))
+                    for md_path in md_reports:
+                        shutil.copy2(md_path, os.path.join(base_organized_dir, os.path.basename(md_path)))
+                        
+                except Exception as e:
+                    print(f"⚠️ Erro ao copiar relatórios: {e}")
                     
             except Exception as e:
                 print(f"❌ Erro fatal na organização: {e}")

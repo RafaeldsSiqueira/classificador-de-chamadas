@@ -10,11 +10,12 @@ Sistema inteligente de classificação automática de chamadas telefônicas usan
 
 ## ✨ Novidades v3.3 (Fevereiro 2026)
 
-⚡ **Processamento Paralelo** - Usa todos os núcleos da CPU (N-1) automaticamente  
-🧠 **RAG Near-Miss LLM** - Dupla checagem com IA em scores 0.45-0.62  
-🚀 **Fork Otimizado** - Inicialização 3x mais rápida em Linux (vs spawn)  
-🔄 **API Key Propagation** - LLM funciona em paralelo sem falhas  
-📊 **Performance 4-6x** - 28 arquivos: 295s (10.5s/arquivo)
+⚡ **Processamento Paralelo** - N-1 workers automáticos (Rule of 70%)  
+🧠 **RAG Turbo Mode** - Pula diarização se confiança > 60% (2x mais rápido)  
+� **RAG Near-Miss (Double Check)** - Se confiança baixa (45-60%), LLM revalida para evitar erro.  
+�🚀 **Fork Otimizado** - Inicialização rápida em Linux  
+🔄 **Dual Reports** - Relatórios Técnicos e Executivos (QA) separados  
+📊 **Performance 6-8x** - 5 horas -> ~1.5 horas (Estimado)
 
 ### Destaques v3.2:
 🚀 **Whisper Large-v3-Turbo** - 5.8x mais rápido que Medium, qualidade superior  
@@ -98,14 +99,11 @@ O sistema agora usa **TODOS os núcleos da CPU**### 3. Executando o Classificado
 O método recomendado é usar o **Processamento Paralelo** via `main.py`:
 
 ```bash
-# Processar uma pasta inteira (Automático: N-1 workers)
-python main.py --pasta "/caminho/para/audios" --organize
+# Processar uma pasta inteira (Python detecta workers automaticamente)
+python3 scripts/processamento_lote.py --pasta "/caminho/para/audios" --organize
 
-# Especificar número de workers
-python main.py --pasta "/caminho/para/audios" --workers 4
-
-# Retomar processamento interrompido
-python main.py --resume "relatorios/resultado_lote_2026..."
+# Opcional: Definir workers manualmente
+python3 scripts/processamento_lote.py --pasta "/caminho/para/audios" --workers 10
 ```
 
 **Performance Real:**
@@ -378,6 +376,14 @@ Contribuições são bem-vindas! Por favor:
 ---
 
 ## 📝 Changelog
+
+### v3.4 (10/02/2026) - Turbo Mode & Dual Reporting
+
+✨ **Novidades:**
+- **RAG Turbo Mode:** Pula diarização se confiança > 60% (Drástico ganho de performance em caixas postais).
+- **Dual Reporting:** Gera `REVIEW_IA_QA.md` (Executivo) e `REVIEW_IA_TECNICO.md` (Debug).
+- **Smart Worker Allocation:** Usa 70% dos núcleos da CPU por padrão para evitar travamentos.
+- **Relatórios Organizados:** Copia automaticamente todos os relatórios para a pasta do lote.
 
 ### v3.3 (08/02/2026) - Processamento Paralelo + RAG Near-Miss
 

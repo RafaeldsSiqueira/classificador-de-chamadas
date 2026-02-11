@@ -591,13 +591,13 @@ class CallClassifier:
         rag_skip_diarization = False
         if len(text) > 10:
             try:
-                # Normaliza e verifica RAG com threshold alto (0.85)
-                # Reutiliza o cache de embeddings, então não gera custo extra
+                # Normaliza e verifica RAG com threshold OTIMIZADO (0.60)
+                # Lógica Turbo: Se parece 60% com máquina conhecida, não perde tempo diarizando
                 norm_rag = self.normalize_text_for_rag(text_normalized)
-                match_early, score_early = self.rag.search(norm_rag, threshold=0.85)
+                match_early, score_early = self.rag.search(norm_rag, threshold=0.60)
                 
                 if match_early:
-                    print(f"   ⚡ RAG Alta Confiança ({score_early:.2f} - {match_early['padrao']}) - Pulando Diarização")
+                    print(f"   ⚡ RAG Confiança Turbo ({score_early:.2f} - {match_early['padrao']}) - Pulando Diarização")
                     rag_skip_diarization = True
             except Exception as e:
                 # Se falhar o early check, segue vida normal

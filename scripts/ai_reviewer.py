@@ -217,6 +217,94 @@ Seja direto, profissional e orientado a dados. Não invente dados que não estã
         print("❌ Falha total: Não foi possível gerar o relatório (Gemini e Groq falharam).")
         return None
 
+
+def generate_qa_report(model, df, samples, output_path):
+    """Gera um relatório focado em Performance e Qualidade"""
+    
+    # Estatísticas
+    total = len(df)
+    breakdown = df['classificacao'].value_counts().to_markdown()
+    
+    # Formata amostras para o prompt
+    samples_text = ""
+    for s in samples:
+        samples_text += f"- [{s['tipo']}] Arquivo: {s['arquivo']} | Duração: {s.get('duracao', '?')}s\n"
+        samples_text += f"  Transcrição: \"{s.get('transcricao', '')}\"\n"
+        if 'padrao_rag' in s and s['padrao_rag']:
+            samples_text += f"  Padrão RAG: {s['padrao_rag']} (Subcat: {s.get('subcategoria', '')})\n"
+        if 'detalhes' in s:
+            samples_text += f"  Detalhes: {s['detalhes']}\n"
+        if 'metodo' in s and s['metodo']:
+            samples_text += f"  Método: {s['metodo']}\n"
+        samples_text += "\n"
+
+    prompt = f"""
+ATUE COMO UM ANALISTA SÊNIOR DE QUALIDADE E PERFORMANCE EM TELECOM.
+
+Você recebeu os dados de uma campanha de classificação de chamadas.
+Seu objetivo é gerar um RELATÓRIO DE QUALIDADE E PERFORMANCE (QA REPORT) focado em eficiência operacional.
+
+ESTATÍSTICAS GERAIS:
+Total de Chamadas: {total}
+Distribuição:
+{breakdown}
+
+AMOSTRAS GUIDAS (AUDITORIA):
+{samples_text}
+
+---
+
+ESCREVA UM RELATÓRIO TÉCNICO E DIRETO COM A SEGUINTE ESTRUTURA:
+
+# 🏆 Relatório de Qualidade e Performance - {datetime.now().strftime("%d/%m/%Y")}
+
+## 1. Executive KPI Summary 📉
+(Crie uma tabela Markdown com:)
+| KPI | Valor | Status |
+|---|---|---|
+| Taxa de Aproveitamento (Humanos/Úteis) | % | (Bom/Médio/Ruim) |
+| Taxa de Desperdício (Mudos/Máquinas) | % | (Crítico/Aceitável) |
+| Score de Qualidade do Mailing (0-10) | Nota | - |
+
+## 2. Análise de Desperdício Operacional 🗑️
+(Quantifique o impacto de chamadas MUDAS e MÁQUINAS. Analise se o problema é técnico [falha de tronco] ou de negócio [mailing ruim]. Use dados para justificar.)
+
+## 3. Auditoria de Precisão (Falsos Positivos) 🎯
+(Foque exaustivamente nas amostras marcadas como HUMANO mas que parecem MÁQUINA. Isso destrói a eficiência do discador. Se houver alguma suspeita, aponte o dedo.)
+
+## 4. Plano de Ação de Qualidade 📋
+(Sugestões práticas para o time de Dados/Telecom:)
+*   [Ação 1] ...
+*   [Ação 2] ...
+
+## 5. Auditoria de Amostras Específicas 🎧
+(Liste os 3-5 arquivos das amostras que VOCÊ recomenda que o Analista de Qualidade ouça imediatamente para validar falhas sistêmicas. Justifique cada escolha com foco em impacto no negócio.)
+
+---
+Tom de voz: Analítico, Crítico, Orientado a Resultados. Use tabelas onde possível.
+"""
+
+    print("🧠 Enviando dados para o Gemini (Relatório QA)...")
+    
+    report_content = None
+    if model:
+        try:
+            response = model.models.generate_content(
+                model='gemini-2.5-flash-lite',
+                contents=prompt
+            )
+            report_content = response.text
+        except Exception as e:
+            print(f"❌ Erro ao gerar relatório QA com Gemini: {e}")
+    
+    if not report_content:
+        report_content = call_groq_fallback(prompt)
+        
+    if report_content:
+        with open(output_path, 'w', encoding='utf-8') as f:
+            f.write(report_content)
+        print(f"✅ Relatório QA gerado com sucesso: {output_path}")
+
 def run_audit(csv_path, output_path=None):
     if not os.path.exists(csv_path):
         print(f"❌ Arquivo não encontrado: {csv_path}")
@@ -239,13 +327,23 @@ def run_audit(csv_path, output_path=None):
         
     samples = select_audit_samples(df)
     
+    # 1. Relatório Técnico (Original)
+    if output_path:
+        out_path_tech = output_path
+    else:
+        out_path_tech = os.path.join(dir_name, f"REVIEW_IA_TECNICO_{base_name}.md")
+    
     print(f"📊 Analisando {len(df)} registros e {len(samples)} amostras detalhadas...")
-    return generate_executive_report(model, df, samples, out_path)
+    generate_executive_report(model, df, samples, out_path_tech)
+
+    # 2. Relatório de QA / Performance (Novo)
+    out_path_qa = os.path.join(dir_name, f"REVIEW_IA_QA_{base_name}.md")
+    generate_qa_report(model, df, samples, out_path_qa)
 
 def main():
-    parser = argparse.ArgumentParser(description="AI Executive Reviewer")
+    parser = argparse.ArgumentParser(description="AI Executive/QA Reviewer")
     parser.add_argument("csv_path", help="Caminho do CSV de resultados")
-    parser.add_argument("--output", help="Caminho de saída (opcional)")
+    parser.add_argument("--output", help="Caminho de saída opcional para o relatório técnico")
     args = parser.parse_args()
 
     run_audit(args.csv_path, args.output)

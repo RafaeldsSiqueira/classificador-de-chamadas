@@ -4,3 +4,4 @@ faster-whisper
 scipy
 soundfile
 google-genai
+psutil==7.2.2

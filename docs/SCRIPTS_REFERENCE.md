@@ -18,13 +18,13 @@ Este documento descreve todos os scripts utilitários disponíveis em `scripts/`
 **Uso básico:**
 ```bash
 # Processamento automático (N-1 workers)
-python scripts/processamento_lote.py --pasta "/caminho/para/audios"
+python3 scripts/processamento_lote.py --pasta "/caminho/para/audios"
 
 # Com número específico de workers
-python scripts/processamento_lote.py --pasta "/caminho/para/audios" --workers 4
+python3 scripts/processamento_lote.py --pasta "/caminho/para/audios" --workers 4
 
 # Retomar processamento interrompido
-python scripts/processamento_lote.py --resume "relatorios/resultado_lote_2026..."
+python3 scripts/processamento_lote.py --resume "relatorios/resultado_lote_2026..."
 ```
 
 **Argumentos:**
@@ -38,6 +38,9 @@ python scripts/processamento_lote.py --resume "relatorios/resultado_lote_2026...
 - CSV com resultados completos
 - Excel com dashboard (se `generate_report` disponível)
 - Pastas organizadas (se `--organize`)
+
+> **Nota de Desenvolvimento:** Existe uma lógica "Interativa" (comentada no código) que permite perguntar ao usuário quantos workers usar a cada execução. Isso é útil para debugging, mas está desativado por padrão para facilitar a automação via cron/scripts.
+
 
 ---
 
@@ -55,12 +58,12 @@ python scripts/processamento_lote.py --resume "relatorios/resultado_lote_2026...
 **Uso básico:**
 ```bash
 # Modo automático (escaneia pasta de padrões)
-python scripts/reconstruir_rag.py \
+python3 scripts/reconstruir_rag.py \
     --audio-dir "Audio de atendimento de padrão conhecido" \
     --output data/vector_store.json
 
 # Modo manual (fornece CSV de padrões)
-python scripts/reconstruir_rag.py --manual
+python3 scripts/reconstruir_rag.py --manual
 ```
 
 **Argumentos:**
@@ -86,7 +89,7 @@ python scripts/reconstruir_rag.py --manual
 
 **Uso:**
 ```bash
-python scripts/analisar_padroes_rag.py relatorios/resultado_lote.csv
+python3 scripts/analisar_padroes_rag.py relatorios/resultado_lote.csv
 ```
 
 **Output:**
@@ -110,13 +113,13 @@ python scripts/analisar_padroes_rag.py relatorios/resultado_lote.csv
 **Uso:**
 ```bash
 # Limpa pasta específica
-python scripts/limpar_padroes_humanos.py padrao983
+python3 scripts/limpar_padroes_humanos.py padrao983
 
 # Limpa múltiplas pastas
-python scripts/limpar_padroes_humanos.py padrao114 padrao540 padrao983
+python3 scripts/limpar_padroes_humanos.py padrao114 padrao540 padrao983
 
 # Modo dry-run (simula sem mover)
-python scripts/limpar_padroes_humanos.py padrao983 --dry-run
+python3 scripts/limpar_padroes_humanos.py padrao983 --dry-run
 ```
 
 **Como funciona:**
@@ -167,10 +170,10 @@ python scripts/auditoria_mudos.py
 **Uso:**
 ```bash
 # Gera relatório automático
-python scripts/ai_reviewer.py relatorios/resultado_lote.csv
+python3 scripts/ai_reviewer.py relatorios/resultado_lote.csv
 
 # Com nome personalizado
-python scripts/ai_reviewer.py relatorios/resultado.csv --output relatorio_exec.md
+python3 scripts/ai_reviewer.py relatorios/resultado.csv --output relatorio_exec.md
 ```
 
 **Output:** Markdown executivo com:
@@ -194,7 +197,7 @@ python scripts/ai_reviewer.py relatorios/resultado.csv --output relatorio_exec.m
 
 **Uso:**
 ```bash
-python scripts/compare_classification_reports.py \
+python3 scripts/compare_classification_reports.py \
     relatorios/antes.csv \
     relatorios/depois.csv
 ```
@@ -217,7 +220,7 @@ python scripts/compare_classification_reports.py \
 
 **Uso:**
 ```bash
-python scripts/stats_tempo.py relatorios/resultado_lote.csv
+python3 scripts/stats_tempo.py relatorios/resultado_lote.csv
 ```
 
 **Output:**
@@ -264,7 +267,7 @@ bash scripts/liberar_chaves.sh
 
 ### Processamento Normal:
 ```bash
-python main.py --pasta "novos_audios/" --organize
+python3 main.py --pasta "novos_audios/" --organize
 # (Gera CSV, Excel e Relatório IA automaticamente)
 # Revisar relatorios/REVIEW_IA_*.md e ajustar se necessário
 ```
@@ -272,17 +275,17 @@ python main.py --pasta "novos_audios/" --organize
 ### Manutenção RAG:
 ```bash
 1. # Adicionar novos áudios em "Audio de atendimento de padrão conhecido/"
-2. python scripts/limpar_padroes_humanos.py <pasta> --dry-run  # Verificar
-3. python scripts/limpar_padroes_humanos.py <pasta>            # Executar
-4. python scripts/reconstruir_rag.py --audio-dir "Audio..."
+2. python3 scripts/limpar_padroes_humanos.py <pasta> --dry-run  # Verificar
+3. python3 scripts/limpar_padroes_humanos.py <pasta>            # Executar
+4. python3 scripts/reconstruir_rag.py --audio-dir "Audio..."
 5. # Validar com novo lote de teste
 ```
 
 ### Auditoria de Qualidade:
 ```bash
-1. python scripts/analisar_padroes_rag.py relatorios/resultado.csv
-2. python scripts/auditoria_mudos.py  # Se houver muitos mudos
-3. python scripts/ai_reviewer.py relatorios/resultado.csv
+1. python3 scripts/analisar_padroes_rag.py relatorios/resultado.csv
+2. python3 scripts/auditoria_mudos.py  # Se houver muitos mudos
+3. python3 scripts/ai_reviewer.py relatorios/resultado.csv
 ```
 
 ---
