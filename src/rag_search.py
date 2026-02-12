@@ -3,39 +3,13 @@ import json
 import numpy as np
 import os
 import hashlib
-from google import genai
-from google.genai import types
-from dotenv import load_dotenv
-import itertools
-import time
+from sentence_transformers import SentenceTransformer
 
-# Carrega ambiente
-load_dotenv()
-
-# Carrega chaves com rotação
-keys = [os.getenv("GEMINI_API_KEY"), os.getenv("GEMINI_API_KEY_2"), os.getenv("GEMINI_API_KEY_3")]
-keys = [k for k in keys if k]
-key_cycle = itertools.cycle(keys)
-
-# Client global (será atualizado na rotação)
-current_client = None
-current_key = None
-
-def get_next_client():
-    global current_client, current_key
-    if not keys:
-        return None
-    current_key = next(key_cycle)
-    try:
-        current_client = genai.Client(api_key=current_key)
-        return current_client
-    except Exception as e:
-        print(f"Erro ao configurar client GenAI: {e}")
-        return None
-
-# Inicializa primeiro client
-if keys:
-    get_next_client()
+# Inicializa Modelo Local (Global para evitar reload)
+# all-MiniLM-L6-v2: 384 dimensões, rápido, ideal para RAG
+print("RAG: Carregando modelo local (all-MiniLM-L6-v2)...")
+local_model = SentenceTransformer("all-MiniLM-L6-v2")
+print("RAG: Modelo carregado!")
 
 # Cache directory
 CACHE_DIR = "cache/embeddings"
@@ -65,9 +39,8 @@ class RagSearchEngine:
         return os.path.join(CACHE_DIR, f"{text_hash}.json")
 
     def get_embedding(self, text):
-        """Obtém embedding com cache local"""
-        global current_client
-        if not keys: return None
+        """Obtém embedding com modelo local"""
+        if not text: return None
         
         # Verifica cache primeiro
         cache_path = self._get_cache_path(text)
@@ -82,46 +55,26 @@ class RagSearchEngine:
         
         self.cache_misses += 1
 
-        max_retries = len(keys) * 2
-        for attempt in range(max_retries):
+        try:
+            # Gera embedding local (lista de floats)
+            embedding = local_model.encode(text).tolist()
+            
+            # Salva no cache
             try:
-                if not current_client:
-                    get_next_client()
-                    
-                # Modelo atualizado (SDK v1+) com MRL para 768 dimensões
-                result = current_client.models.embed_content(
-                    model="gemini-embedding-001",
-                    contents=text,
-                    config=types.EmbedContentConfig(output_dimensionality=768)
-                )
-                
-                # Extrai embedding do novo formato de resposta
-                if result.embeddings:
-                    embedding = result.embeddings[0].values
-                else:
-                    return None
-                
-                # Salva no cache
-                try:
-                    with open(cache_path, 'w') as f:
-                        json.dump({
-                            'text': text[:100],  # Primeiros 100 chars para referência
-                            'embedding': embedding
-                        }, f)
-                except:
-                    pass  # Falha silenciosa no cache
-                
-                return embedding
-            except Exception as e:
-                error_msg = str(e)
-                if "429" in error_msg or "ResourceExhausted" in error_msg:
-                    print(f"⚠️ RAG Search: Cota excedida na chave. Trocando...")
-                    get_next_client()
-                    time.sleep(1)
-                else:
-                    print(f"RAG Embed Error: {e}")
-                    return None
-        return None
+                with open(cache_path, 'w') as f:
+                    json.dump({
+                        'text': text[:100],
+                        'embedding': embedding,
+                        'model': 'all-MiniLM-L6-v2'
+                    }, f)
+            except:
+                pass
+            
+            return embedding
+
+        except Exception as e:
+            print(f"RAG Local Embed Error: {e}")
+            return None
 
     def search(self, text, threshold=0.85):
         if not self.kb:

@@ -10,8 +10,7 @@ import os
 import json
 import shutil
 from faster_whisper import WhisperModel
-from google import genai
-from google.genai import types
+from sentence_transformers import SentenceTransformer
 from dotenv import load_dotenv
 import time
 
@@ -25,14 +24,11 @@ class RAGBuilder:
         print("Carregando Whisper...")
         self.whisper = WhisperModel("small", device="cpu", compute_type="int8")
         
-        # Google Gemini para embeddings
-        print("Configurando Gemini...")
-        self.api_key = os.getenv("GEMINI_API_KEY")
-        if self.api_key:
-            self.client = genai.Client(api_key=self.api_key)
-        else:
-            print("❌ GEMINI_API_KEY não encontrada!")
-            self.client = None
+        # Sentence Transformers (Local)
+        print("Configurando Sentence Transformers (Local)...")
+        # all-MiniLM-L6-v2 é rápido e eficiente para RAG (384 dims)
+        self.embedding_model = SentenceTransformer("all-MiniLM-L6-v2")
+        print("✅ Embeddings Locais prontos!")
         
         self.rag_data = []
     
@@ -47,17 +43,10 @@ class RAGBuilder:
             return None
     
     def gerar_embedding(self, text):
-        """Gera embedding usando Google Gemini"""
-        if not self.client:
-            return None
-            
+        """Gera embedding localmente"""
         try:
-            result = self.client.models.embed_content(
-                model="gemini-embedding-001",
-                contents=text,
-                config=types.EmbedContentConfig(output_dimensionality=768)
-            )
-            return result.embeddings[0].values
+            # Retorna lista float32 (conversão para list serializável)
+            return self.embedding_model.encode(text).tolist()
         except Exception as e:
             print(f"   ❌ Erro ao gerar embedding: {e}")
             return None

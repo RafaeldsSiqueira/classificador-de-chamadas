@@ -587,6 +587,9 @@ class CallClassifier:
         result["transcricao"] = text
         result["transcricao_original"] = text # Mantém original para auditoria mesmo se filtrado
         
+        # MELHORIA: Normaliza variações ortográficas ANTES de qualquer análise
+        text_normalized = text.lower().strip()
+
         # OTIMIZAÇÃO (v3.4): Verifica RAG antes para pular Diarização se for máquina óbvia
         rag_skip_diarization = False
         if len(text) > 10:
@@ -601,6 +604,7 @@ class CallClassifier:
                     rag_skip_diarization = True
             except Exception as e:
                 # Se falhar o early check, segue vida normal
+                print(f"Erro no RAG early check: {e}")
                 pass
 
         # 4. Diarização (Identificação de Falantes) - v3.3
@@ -621,7 +625,8 @@ class CallClassifier:
             result["trocas_turno"] = 0
         
         # MELHORIA: Normaliza variações ortográficas ANTES de qualquer análise
-        text_normalized = text.lower().strip()
+        # text_normalized já foi definido acima para o RAG Turbo check
+
         # Correções ortográficas comuns do Whisper para voicemail
         text_normalized = text_normalized.replace("voiz meio", "voicemail")
         text_normalized = text_normalized.replace("voiz-meio", "voicemail")
@@ -1037,6 +1042,18 @@ class CallClassifier:
             # Mantém metadados do RAG
             return result
         
+        # 🔴 REGRA DE OURO: Se detectou BEEP, é MÁQUINA (Caixa Postal)
+        # Prioridade máxima sobre silêncio ou ruído
+        if result.get("is_beep"):
+            result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
+            if not is_from_rag:
+                result["metodo"] = "Heurística (Beep)"
+                result["detalhes"] += " [Beep Detectado]"
+                result["origem_conhecida"] = False
+                result["candidato_rag"] = True
+            return result
+        
+
     # Mapeamento de Normalização
         # LIGAÇÃO MUDA (RMS < 0.002 ou Falha Rápida)
         if "LIGAÇÃO MUDA" in cat or "FALHA DE SINAL" in cat or "REJEIÇÃO" in cat:

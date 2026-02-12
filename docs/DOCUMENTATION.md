@@ -50,13 +50,11 @@ O sistema classifica automaticamente gravações de chamadas telefônicas em **6
 └────────────────────┬────────────────────────────────────────┘
                      │
 ┌────────────────────▼────────────────────────────────────────┐
-│ 5. BUSCA SEMÂNTICA (RAG) com Validação Cruzada ✨ NOVO     │
-│    • Threshold: 0.62 (62% similaridade)                    │
-│    • Validação de keywords obrigatórias                    │
-│    • 23 padrões conhecidos em vector_store.json            │
-│    • Score ≥ 0.75: Classificação direta                    │
-│    • Score 0.62-0.74: Valida keywords antes de aceitar     │
-│    • Score < 0.62: Passa para próxima etapa                │
+│ 5. BUSCA SEMÂNTICA (RAG - LOCAL) ✨ NOVO                   │
+│    • Embeddings Locais (SentenceTransformers)              │
+│    • Modelo: all-MiniLM-L6-v2 (384 dimensões)              │
+│    • Zero Custo & Zero Latência de API                     │
+│    • 23+ padrões conhecidos em vector_store.json           │
 └────────────────────┬────────────────────────────────────────┘
                      │
 ┌────────────────────▼────────────────────────────────────────┐
@@ -126,15 +124,27 @@ if rag_score < 0.75:
 
 **Resultado:** Elimina ~90% dos falsos positivos do RAG
 
-### 3. Ajuste do Threshold RAG e "Near-Miss" (v3.3)
+### 3. RAG Local com Sentence Transformers (v3.5)
 
-**Histórico:**
-- v1.0: 0.75 (75%) → Muito conservador
-- v2.0: 0.70 (70%) → Melhor
-- v3.0: 0.62 (62%) → Ótimo balanço
-- **v3.3: 0.62 + Near-Miss Logic** ✅
+**O que é (Tecnicamente)?**
+Utiliza uma **Rede Neural Profunda (Deep Neural Network)** com arquitetura **Transformer** (a mesma tecnologia base do GPT-4 e Google BERT), porém miniaturizada (`all-MiniLM-L6-v2`) para rodar em CPU com alta performance.
 
-**Nova Lógica "Near-Miss" (v3.3):**
+**Por que "Busca Semântica"?**
+Ao contrário de sistemas antigos que buscam palavras exatas (*keyword matching*), esta rede neural converte frases em vetores numéricos baseados na **intenção** e no **contexto**.
+
+**Exemplo Prático de Vetorização:**
+O modelo entende matematicamente que:
+*   *"O cliente está furioso"*
+*   *"O consumidor está com muita raiva"*
+
+Embora as frases não compartilhem quase nenhuma palavra, a Rede Neural as projeta na **mesma região do espaço matemático**, pois o **sentido** é idêntico. Isso permite identificar classificações corretas mesmo quando o cliente usa vocabulário diferente do previsto.
+
+**Benefícios da Arquitetura Local:**
+1.  **Tecnologia Open Source:** Sem caixas pretas. O modelo é auditável e roda inteiramente na sua infraestrutura.
+2.  **Zero API Limits:** Fim dos erros `429 Resource Exhausted`. Pode processar milhões de vetores sem custo.
+3.  **Privacidade:** Nenhum texto de cliente sai do servidor para gerar o vetor.
+4.  **Velocidade:** Embeddings gerados em milissegundos.
+
 Anteriormente, scores entre 0.45 e 0.61 eram descartados (classificados como Humano/Outro).
 Agora, implementamos uma **zona de atenção**:
 
@@ -332,11 +342,8 @@ librosa>=0.10.0
 numpy>=1.24.0
 google-generativeai>=0.3.0
 groq>=0.4.0
-sentence-transformers>=2.2.0
+sentence-transformers>=2.2.0  <-- NOVO (RAG Local)
 scikit-learn>=1.3.0
-xlsxwriter>=3.1.0
-tenacity>=8.2.0
-webrtcvad>=2.0.10
 ```
 
 ### Configuração das APIs:
@@ -363,11 +370,35 @@ python src/classifier_llm.py \
     --input "amostras/gravações" \
     --output "resultados.csv" \
     --organize
-
-# --organize: Move arquivos para pastas por classificação
 ```
 
-### 2. Processar em Lote
+# --organize: Move arquivos para pastas por classificação
+
+### 2. Rodar o Sistema Completo (Recomendado)
+
+O comando `main.py` é o mais robusto, pois detecta automaticamente o número de CPUs e roda em paralelo, além de organizar os arquivos e gerar relatórios completos.
+
+**Comando:**
+```bash
+python3 main.py \
+  --pasta "/caminho/para/seus/audios" \
+  --organize
+```
+
+**Exemplo Real:**
+```bash
+python3 main.py \
+  --pasta "/home/rafael/gravações para analise/gravacoes_sereduc1-pbx/tmp/serduc" \
+  --organize
+```
+
+**Opções Úteis:**
+*   `--pasta "..."`: Caminho da pasta com os áudios (obrigatório).
+*   `--organize`: Move os arquivos para subpastas por categoria (opcional, mas recomendado).
+*   `--workers N`: Define manualmente o número de processos paralelos (padrão: automático).
+*   `--resume "arquivo.csv"`: Continua o processamento de onde parou.
+
+### 3. Processar em Lote (Legado)
 
 ```bash
 # Processar 30 gravações com metadados

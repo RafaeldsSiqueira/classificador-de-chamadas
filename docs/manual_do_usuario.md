@@ -71,32 +71,72 @@ Você precisará adicionar seu token no arquivo `.env`:
 
 O sistema possui diferentes scripts para diferentes necessidades. Abaixo explicamos quando usar cada um.
 
-### 1. Execução Principal (`main.py`)
-> **Use para:** Dia a dia, testes rápidos, poucos arquivos (< 100).
-Este é o script principal e mais atualizado. Ele processa um arquivo por vez (sequencial).
+### 1. Sistema Completo em Lote (`main.py`) **(Recomendado)**
+> **Use para:** Produção, pastas grandes, uso diário.
+Este é o script principal. Ele detecta automaticamente o número de CPUs, roda em paralelo (rápido), organiza arquivos e gera relatórios Excel com Dashboard.
+
+**Comando:**
 ```bash
-python3 main.py /caminho/dos/audios --organize
+python3 main.py --pasta "/caminho/dos/audios" --organize
 ```
 
-### 2. Processamento em Lote (`scripts/processamento_lote.py`)
-> **Use para:** Grandes volumes (900+ arquivos), alta velocidade.
-
-Este script agora usa **todos os núcleos da CPU** (exceto um) para processar vários arquivos ao mesmo tempo.
-
-**Comando Básico (Automático):**
+**Exemplo Real:**
 ```bash
-python3 scripts/processamento_lote.py --pasta /caminho/dos/audios --organize
-```
-*O sistema detectará seus núcleos e usará 70% deles (Regra de Segurança) para evitar travamento do PC.*
-
-**Comando Avançado (Manual):**
-```bash
-python3 scripts/processamento_lote.py --pasta /caminho/dos/audios --workers 4 --organize
+python3 main.py \
+  --pasta "/home/rafael/gravações para analise/gravacoes_sereduc1-pbx/tmp/serduc" \
+  --organize
 ```
 
-**Performance Esperada (Modo Turbo):**
-*   **Caixas Postais Conhecidas:** ~2 a 3 segundos por arquivo (Diarização pulada).
-*   **Humanos/Dúvida:** ~30 a 40 segundos (Diarização ativa para segurança).
+**Opções Úteis:**
+*   `--pasta`: Caminho dos áudios.
+*   `--organize`: Cria pastas separadas por classificação.
+*   `--resume`: Continua de onde parou (se cair a luz/internet).
+
+**Como Recuperar (Se der erro ou cair a luz):**
+1.  Vá na pasta `relatorios/` e veja o arquivo CSV mais recente (ex: `resultado_lote_20260211.csv`).
+2.  Rode de novo apontando para ele:
+    ```bash
+    python3 main.py \
+      --pasta "/mesma/pasta/de/antes" \
+      --resume "relatorios/resultado_lote_20260211.csv"
+    ```
+
+### 2. Execução Simples (`src/classifier_llm.py`)
+> **Use para:** Testes rápidos, um único arquivo, debug.
+
+Este script processa de forma sequencial (um por um). É útil se você quiser ver o log detalhado de cada arquivo na tela.
+
+**Comando:**
+```bash
+python3 src/classifier_llm.py --input "/caminho/dos/audios" --organize
+```
+
+
+### 2.1 Execução em Background (Longo Período) 🌙
+> **Use para:** Deixar rodando durante a noite ou fins de semana sem travar seu terminal.
+
+Se você tem muitos arquivos (ex: +10.000), use o comando `nohup` para que o processo continue rodando mesmo se você fechar o terminal ou sua conexão cair.
+
+**Como Rodar:**
+```bash
+nohup python3 src/classifier_llm.py \
+  "/caminho/dos/audios" \
+  --output "relatorios/relatorio_grande.csv" \
+  > logs/processamento.log 2>&1 &
+```
+
+**Como Monitorar:**
+Você não verá nada na tela. Para acompanhar o progresso, use o comando `tail` no arquivo de log criado:
+```bash
+tail -f logs/processamento.log | grep -v "RuntimeWarning"
+```
+*(Para sair do monitoramento, aperte `Ctrl + C`. O robô continuará rodando)*.
+
+**Como Parar (Se precisar):**
+1.  Descubra o ID do processo: `ps aux | grep classifier`
+2.  Mate o processo: `kill -9 <NUMERO_DO_PID>`
+
+
 
 ### 3. Manutenção do RAG (`scripts/reconstruir_rag.py`)
 > **Use para:** Atualizar a memória do sistema quando receber novos exemplos de anúncios de operadora.

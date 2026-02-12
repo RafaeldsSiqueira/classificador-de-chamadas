@@ -72,9 +72,9 @@ python3 scripts/reconstruir_rag.py --manual
 - `--manual`: Modo manual (fornece CSV com padrões)
 
 **Importante:**
-- Requer API key do Google (embeddings)
-- Processo pode levar 30-60 min para 300+ padrões
-- Faz backup automático do vector_store anterior
+- **Zero Custo:** Usa modelo local (não gasta API).
+- Processo rápido (milissegundos por áudio).
+- Faz backup automático do vector_store anterior.
 
 ---
 
