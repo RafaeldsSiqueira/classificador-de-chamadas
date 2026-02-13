@@ -65,7 +65,14 @@ O sistema classifica automaticamente gravações de chamadas telefônicas em **6
 └────────────────────┬────────────────────────────────────────┘
                      │
 ┌────────────────────▼────────────────────────────────────────┐
-│ 7. ANÁLISE CONTEXTUAL COM LLM (Google Gemini)              │
+│ 7. DIARIZAÇÃO (Pyannote 3.1) ✨ NOVO                       │
+│    • Contagem de falantes (Speaker Diarization)            │
+│    • Diferencia Máquina (1 falante) vs Humano (2+ falantes)│
+│    • Modelo: pyannote/speaker-diarization-3.1 (HuggingFace)│
+└────────────────────┬────────────────────────────────────────┘
+                     │
+┌────────────────────▼────────────────────────────────────────┐
+│ 8. ANÁLISE CONTEXTUAL COM LLM (Google Gemini)              │
 │    • Fallback: Groq (Llama3-8b)                            │
 │    • Few-Shot Learning com contexto RAG                    │
 │    • Retry automático com backoff exponencial              │

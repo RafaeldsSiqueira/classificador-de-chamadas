@@ -12,8 +12,11 @@ import multiprocessing
 
 
 # Adiciona src ao path
+# Adiciona src e scripts ao path
 sys.path.append(os.path.join(os.path.dirname(__file__), '..', 'src'))
+sys.path.append(os.path.join(os.path.dirname(__file__), '..', 'scripts'))
 from classifier_llm import SmartCallClassifier
+from organizar_arquivos_por_csv import organize_from_csv
 
 # Global variable for worker processes
 classifier = None
@@ -247,54 +250,37 @@ def main():
         # Organizar Arquivos (Se solicitado)
         if args.organize:
             print(f"\n📂 Organizando arquivos conforme solicitado...")
-            output_dir = os.path.dirname(output_file)
-            base_organized_dir = os.path.join(output_dir, f"arquivos_classificados_{timestamp}")
-            
+            # Usa a função do microserviço/script dedicado
             try:
-                import shutil
-                if not os.path.exists(base_organized_dir):
-                    os.makedirs(base_organized_dir)
+                # Mantém o comportamento de criar uma pasta timestamped se desejar, 
+                # ou deixa o padrão (pastas agrupadas).
+                # O usuário parece gostar da ideia de "microserviço", então vamos usar o padrão do script
+                # Mas para manter histórico, vamos passar uma pasta específica
+                output_dir = os.path.dirname(output_file)
+                base_organized_dir = os.path.join(output_dir, f"arquivos_classificados_{timestamp}")
                 
-                count_org = 0
-                for row in results:
-                    f_path = row.get('arquivo_full_path') or row.get('caminho_completo')
-                    cat = row.get('classificacao', 'ERRO')
-                    
-                    if f_path and os.path.exists(f_path):
-                        # Normaliza pasta
-                        folder_name = cat.strip()
-                        for char in ["/", "\\", ":", "*", "?", "\"", "<", ">", "|"]:
-                            folder_name = folder_name.replace(char, "_")
-                        
-                        target_dir = os.path.join(base_organized_dir, folder_name)
-                        if not os.path.exists(target_dir):
-                            os.makedirs(target_dir)
-                            
-                        try:
-                            shutil.copy2(f_path, os.path.join(target_dir, os.path.basename(f_path)))
-                            count_org += 1
-                        except Exception as e:
-                            print(f"   ⚠️ Falha ao copiar {os.path.basename(f_path)}: {e}")
+                print(f"🔄 Invocando módulo de organização...")
+                organize_from_csv(output_file, output_dir=base_organized_dir)
                 
-                print(f"✅ {count_org} arquivos organizados em: {base_organized_dir}")
-                
-                # Copia relatórios para dentro também
+                # Cópia dos relatórios para dentro da pasta organizada (bônus do processamento_lote)
+                print(f"📄 Copiando relatórios para a pasta organizada...")
                 try:
-                    shutil.copy2(output_file, os.path.join(base_organized_dir, os.path.basename(output_file)))
-                    if xlsx_path and os.path.exists(xlsx_path):
-                        shutil.copy2(xlsx_path, os.path.join(base_organized_dir, os.path.basename(xlsx_path)))
-                    
-                    # Copia todos os relatórios Markdown gerados (Técnico, QA, etc)
-                    import glob
-                    md_reports = glob.glob(os.path.join(output_dir, f"REVIEW_IA_*{timestamp}*.md"))
-                    for md_path in md_reports:
-                        shutil.copy2(md_path, os.path.join(base_organized_dir, os.path.basename(md_path)))
+                    import shutil
+                    if os.path.exists(base_organized_dir):
+                        shutil.copy2(output_file, os.path.join(base_organized_dir, os.path.basename(output_file)))
+                        if xlsx_path and os.path.exists(xlsx_path):
+                            shutil.copy2(xlsx_path, os.path.join(base_organized_dir, os.path.basename(xlsx_path)))
                         
+                        # Copia todos os relatórios Markdown gerados
+                        import glob
+                        md_reports = glob.glob(os.path.join(output_dir, f"REVIEW_IA_*{timestamp}*.md"))
+                        for md_path in md_reports:
+                            shutil.copy2(md_path, os.path.join(base_organized_dir, os.path.basename(md_path)))
                 except Exception as e:
-                    print(f"⚠️ Erro ao copiar relatórios: {e}")
-                    
+                    print(f"⚠️ Erro ao copiar relatórios extras: {e}")
+
             except Exception as e:
-                print(f"❌ Erro fatal na organização: {e}")
+                print(f"❌ Erro na integração de organização: {e}")
 
 
 if __name__ == "__main__":
