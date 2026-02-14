@@ -1,7 +1,7 @@
-# Documentação do Classificador de Chamadas v3.0 - Whisper Medium + RAG
+# Documentação do Classificador de Chamadas v3.4 - Whisper + RAG + Forense
 
-**Última atualização:** 08/02/2026  
-**Versão:** 3.3 (Processamento Paralelo + RAG Near-Miss)
+**Última atualização:** 14/02/2026  
+**Versão:** 3.4 (Análise Forense Multi-Camadas + Community-1)
 
 Este projeto implementa um sistema híbrido e robusto para classificação de chamadas telefônicas, combinando Processamento de Sinal (DSP), Inteligência Artificial Local (Whisper Medium), RAG (Retrieval Augmented Generation) e LLM em Nuvem (Google Gemini com fallback para Groq/Llama3), agora com **Processamento Paralelo Real**.
 
@@ -65,21 +65,30 @@ O sistema classifica automaticamente gravações de chamadas telefônicas em **6
 └────────────────────┬────────────────────────────────────────┘
                      │
 ┌────────────────────▼────────────────────────────────────────┐
-│ 7. DIARIZAÇÃO (Pyannote 3.1) ✨ NOVO                       │
+│ 7. DIARIZAÇÃO (Pyannote Community-1) ✨ ATUALIZADO         │
 │    • Contagem de falantes (Speaker Diarization)            │
 │    • Diferencia Máquina (1 falante) vs Humano (2+ falantes)│
-│    • Modelo: pyannote/speaker-diarization-3.1 (HuggingFace)│
+│    • Modelo: pyannote/speaker-diarization-community-1      │
+│    • Auto-Healing: Recuperação automática de arquivos ADPCM│
 └────────────────────┬────────────────────────────────────────┘
                      │
 ┌────────────────────▼────────────────────────────────────────┐
-│ 8. ANÁLISE CONTEXTUAL COM LLM (Google Gemini)              │
+│ 8. ANÁLISE FORENSE (6 Camadas) ✨ NOVO                     │
+│    • Espectro de Frequências (Librosa)                     │
+│    • Detecção de Overlap (Interrupções)                    │
+│    • Score Sintético (-1.0 a +1.0)                         │
+│    • Curto-Circuito: Robôs óbvios evitam LLM               │
+└────────────────────┬────────────────────────────────────────┘
+                     │
+┌────────────────────▼────────────────────────────────────────┐
+│ 9. ANÁLISE CONTEXTUAL COM LLM (Google Gemini)              │
 │    • Fallback: Groq (Llama3-8b)                            │
 │    • Few-Shot Learning com contexto RAG                    │
 │    • Retry automático com backoff exponencial              │
 └────────────────────┬────────────────────────────────────────┘
                      │
 ┌────────────────────▼────────────────────────────────────────┐
-│ 8. NORMALIZAÇÃO E ORGANIZAÇÃO                              │
+│ 10. NORMALIZAÇÃO E ORGANIZAÇÃO                             │
 │    • Classificação sempre lowercase                        │
 │    • Metadados completos (origem, RAG, padrão)             │
 │    • Organização automática em pastas                      │

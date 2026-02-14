@@ -124,9 +124,14 @@ python3 scripts/limpar_padroes_humanos.py padrao983 --dry-run
 
 **Como funciona:**
 - Desativa RAG temporariamente
-- Usa LLM + Diarização imparcial
+- Usa **Análise Forense Multi-Camadas** (v3.4 ✨ NOVO)
+  - Espectro de Frequências (Librosa)
+  - Detecção de Overlap/Interrupções (Pyannote Community-1)
+  - Score Sintético (-1.0 a +1.0)
+  - LLM Contextual como Tira-Teima
+- Auto-Healing: Recuperação automática de arquivos ADPCM
 - Move humanos para `quarentena_humanos/`
-- Gera relatório CSV detalhado
+- Gera relatório CSV detalhado com scores forenses
 
 **Output:**
 - Áudios movidos para `quarentena_humanos/<nome_pasta>/`

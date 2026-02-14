@@ -679,3 +679,126 @@ graph TD
 
 **Atualizado em:** 08/02/2026  
 **Versão do Sistema:** v3.3
+
+---
+
+## SpeakerDiarizer
+
+**Arquivo:** `src/diarization.py`  
+**Descrição:** Identifica quantos falantes únicos existem no áudio e quando cada um fala (Speaker Diarization).
+
+### Construtor
+
+```python
+SpeakerDiarizer(token=None)
+```
+
+**Parâmetros:**
+- `token` (str, opcional): Token do HuggingFace. Se None, procura pela variável de ambiente `H F_TOKEN`.
+
+**Exemplo:**
+```python
+diarizer = SpeakerDiarizer()
+diarizer.load_model()
+```
+
+---
+
+### Métodos
+
+#### `load_model()`
+
+Carrega o modelo de diarização Pyannote na memória (lazy loading).
+
+**Modelo Padrão:** `pyannote/speaker-diarization-community-1`  
+**Fallback:** `pyannote/speaker-diarization-3.1` (se Community-1 inacessível)
+
+**Variável de Ambiente:**
+- `PYANNOTE_MODEL=official` força o uso do modelo Legacy (3.1)
+
+**Exemplo:**
+```python
+diarizer.load_model()  # Carrega Community-1 (default)
+```
+
+---
+
+#### `process_file(audio_path)`
+
+Processa um arquivo de áudio e retorna informações sobre os falantes.
+
+**Parâmetros:**
+- `audio_path` (str): Caminho do arquivo de áudio
+
+**Retorna:** `dict` com:
+- `num_speakers` (int): Número de falantes únicos detectados
+- `turns` (int): Número de turnos de fala
+- `speakers` (list): Lista de IDs dos falantes
+- `overlap_duration` (float): Duração total de overlaps (segundos)
+- `overlap_ratio` (float): Razão overlap/fala (0.0 a 1.0)
+- `total_duration` (float): Duração total do áudio
+- `is_likely_human_dialogue` (bool): True se overlap > 1% e num_speakers >= 2
+- `error` (str, opcional): Mensagem de erro se falhou
+
+**Auto-Healing (ADPCM):**
+Se detectar arquivo MS ADPCM (erro de seek), converte automaticamente para PCM 16kHz via `ffmpeg` e reprocessa.
+
+**Exemplo:**
+```python
+result = diarizer.process_file("audio.wav")
+print(f"Falantes: {result['num_speakers']}")
+print(f"Overlap: {result['overlap_ratio']:.2%}")
+```
+
+---
+
+## ForensicAnalyzer
+
+**Arquivo:** `src/forensic_analyzer.py`  
+**Descrição:** Análise forense multi-camadas para distinguir chamadas humanas  de robóticas (URAs).
+
+### Função Principal
+
+#### `compute_forensic_score(audio_path, transcription, diarizer)`
+
+Calcula Score Sintético (-1.0 a +1.0) usando 6 camadas de análise.
+
+**Parâmetros:**
+- `audio_path` (str): Caminho do arquivo de áudio
+- `transcription` (str): Transcrição Whisper
+- `diarizer` (SpeakerDiarizer): Instância do diarizador (já inicializado)
+
+**Retorna:** `tuple` de 3 elementos:
+1. `score` (float): Score Sintético
+   - `> 0.4`: Robô/URA (alta confiança)
+   - `< -0.2`: Humano (alta confiança)
+   - `Entre -0.2 e 0.4`: Zona Incerta (acionar LLM)
+2. `diar_info` (dict): Informações de diarização
+3. `spec_info` (dict): Informações espe ctrais (Librosa)
+
+**Camadas de Análise:**
+1. **Física (Librosa):** Espectro de frequências
+2. **Comportamental (Pyannote):** Interrupções e overlaps
+3. **Contagem (Pyannote):** Número de falantes
+4. **Semântica (Whisper):** Palavras-chave URA
+5. **Fusão:** Combinação de probabilidades
+6. **LLM Tira-Teima:** Gemini/Groq para casos incertos
+
+**Exemplo:**
+```python
+score, diar, spec = compute_forensic_score(
+    audio_path="call.wav",
+    transcription="menu opção",
+    diarizer=SpeakerDiarizer()
+)
+
+if score > 0.4:
+    print("Robô confirmado!")
+elif score < -0.2:
+    print("Humano confirmado!")
+else:
+    print(f"Incerto (score={score:.2f}), aconselha LLM")
+```
+
+---
+
