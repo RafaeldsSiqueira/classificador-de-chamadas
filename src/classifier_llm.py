@@ -7,6 +7,29 @@ from classifier import CallClassifier
 import argparse
 from dotenv import load_dotenv
 from tenacity import retry, wait_exponential, stop_after_attempt, retry_if_exception_type
+import sys
+import sys
+try:
+    # Tenta importar módulos forenses
+    from src.forensic_analyzer import compute_forensic_score
+    from src.diarization import SpeakerDiarizer
+    FORENSIC_AVAILABLE = True
+except ImportError:
+    # Tenta caminho relativo se rodando da raiz
+    try:
+        sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+        from src.forensic_analyzer import compute_forensic_score
+        from src.diarization import SpeakerDiarizer
+        FORENSIC_AVAILABLE = True
+    except ImportError:
+        FORENSIC_AVAILABLE = False
+        print("⚠️ Módulo Forense não encontrado. Análise avançada desativada.")
+# Adiciona scripts ao path para importar ai_reviewer
+try:
+    sys.path.append(os.path.join(os.path.dirname(__file__), '..', 'scripts'))
+    import ai_reviewer
+except ImportError:
+    ai_reviewer = None
 
 # Carrega variáveis de ambiente (para a API KEY)
 load_dotenv()
@@ -20,6 +43,10 @@ class SmartCallClassifier(CallClassifier):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY")
         self.groq_api_key = os.getenv("GROQ_API_KEY")
         self.use_groq_first = use_groq_first
+        
+        # Configuração Forense
+        self.forensic_enabled = FORENSIC_AVAILABLE
+        self.diarizer = None # Lazy loading
 
         if not self.api_key:
             print("⚠️ AVISO: GEMINI_API_KEY não encontrada. A análise inteligente será pulada.")
@@ -60,7 +87,7 @@ class SmartCallClassifier(CallClassifier):
             contents=prompt
         )
 
-    def analyze_with_llm(self, text, duration=0.0, rms=0.0, is_beep=False):
+    def analyze_with_llm(self, text, duration=0.0, rms=0.0, is_beep=False, forensic_data=None):
         if not self.llm_enabled and not (self.use_groq_first and self.groq_api_key):
              return None
 
@@ -74,6 +101,17 @@ class SmartCallClassifier(CallClassifier):
         except:
             pass
 
+        # Contexto Forense (se disponível)
+        forensic_context_str = ""
+        if forensic_data:
+             forensic_context_str = f"""
+METADADOS FORENSES (Análise Avançada):
+- Score Sintético: {forensic_data.get('score', 0):.2f} (Veredicto: {forensic_data.get('verdict', 'N/A')})
+- Falantes Detectados: {forensic_data.get('num_speakers', 0)}
+- Taxa de Sobreposição (Overlap): {forensic_data.get('overlap_ratio', 0):.1%} (Humano > 1%)
+- Análise Espectral: {forensic_data.get('spectral_verdict', 'N/A')}
+"""
+
         # Prompt melhorado com mais contexto
         prompt = f"""
 Você é um auditor especializado em classificação de chamadas telefônicas.
@@ -83,6 +121,7 @@ CONTEXTO DO ÁUDIO:
 - Duração: {duration:.1f}s
 - RMS Médio: {rms:.4f} {"(Áudio ativo)" if rms > 0.01 else "(Baixo volume)"}
 - Beep Detectado: {"Sim" if is_beep else "Não"}
+{forensic_context_str}
 
 CONTEXTO HISTÓRICO (RAG):
 {rag_context if rag_context else "Nenhum padrão similar encontrado no histórico."}
@@ -97,10 +136,11 @@ CATEGORIAS DISPONÍVEIS:
 7. OUTRO - Caso não categorizado ou ambíguo
 
 INSTRUÇÕES:
-- Analise o contexto completo (texto + metadados de áudio)
+- Analise o contexto completo (texto + metadados de áudio + forense se houver)
 - Se houver beep + texto sobre recado/caixa postal -> ATENDIMENTO_MAQUINA
 - Se texto longo com saudação natural -> HUMANO
-- Se mensagem formal sobre número/operadora -> ANUNCIO_OPERADORA
+- Se Score Forense indicar ROBÔ (>0.4) considere fortemente ATENDIMENTO_MAQUINA
+- Se Score Forense indicar HUMANO (<-0.2) considere fortemente HUMANO
 - Use a duração e RMS para validar a classificação
 
 Responda APENAS em JSON válido:
@@ -241,15 +281,67 @@ Responda APENAS em JSON válido:
             should_skip = True
             result["metodo"] = "RAG (Memória)" # Garante que apareça no CSV
         
-        # NOVO: Se detectar "RAG Near-Miss", FORÇAR LLM (bypass skip)
         if "RAG NEAR-MISS" in detalhes_upper:
             should_skip = False
             # Não define método aqui pois vai para LLM
             print(f"   🔍 RAG Near-Miss detectado - FORÇANDO análise via LLM")
         
+        # LÓGICA SOLICITADA: Se for HUMANO, força LLM para garantir
+        if "HUMANO" in classification_upper:
+            print(f"   🛡️ HUMANO detectado - FORÇANDO verificação via LLM (Double Check)")
+            result["force_llm"] = True
+            should_skip = False
+        
         
         # NOVO: Verifica se há flag force_llm (edge cases que DEVEM passar pelo LLM)
         force_llm = result.get("force_llm", False)
+        
+        # ---------------------------------------------------
+        # INTEGRAÇÃO FORENSE (Distinção Avançada Humano vs Robô)
+        # ---------------------------------------------------
+        forensic_context = None
+        # Executa se: Forense Disponível E (Forçado OU é Humano preliminar)
+        if self.forensic_enabled and (force_llm or "HUMANO" in classification_upper):
+            print(f"   🕵️‍♂️ Iniciando Análise Forense Avançada...")
+            try:
+                if self.diarizer is None:
+                    self.diarizer = SpeakerDiarizer()
+                
+                # Executa análise completa
+                # Import librosa safely
+                import librosa
+                # Carrega audio para análise espectral
+                y, sr = librosa.load(file_path, sr=None)
+                
+                forensic_result = compute_forensic_score(
+                    file_path=file_path,
+                    diarizer=self.diarizer,
+                    whisper_text=result.get("transcricao", ""),
+                    y=y, sr=sr
+                )
+                
+                score = forensic_result.get("score", 0.0)
+                print(f"   📊 Score Forense: {score:.2f} ({forensic_result.get('verdict')})")
+                
+                # Decisão Automática (Curto-Circuito)
+                if score >= 0.4:
+                     print(f"   🤖 Forense confirmou ROBÔ com alta confiança. Classificando diretamente.")
+                     result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
+                     result["detalhes"] += f" [Forense: Robô Score={score:.2f}]"
+                     result["confianca"] = "ALTA"
+                     return self.normalize_result(result)
+                
+                elif score <= -0.2:
+                     print(f"   👤 Forense confirmou HUMANO com alta confiança.")
+                     # Segue para LLM passar contexto completo, mas com forte viés humano
+                
+                # Se incerto ou se precisa de análise de conteúdo humano, passamos o contexto
+                forensic_context = forensic_result
+                
+            except Exception as e:
+                print(f"   ⚠️ Erro na análise forense: {e}")
+                # Continua para o LLM sem dados forenses
+        # ---------------------------------------------------
         
         if should_skip and not force_llm:
             # Já foi classificado com alta confiança (RAG, regras, etc) - não precisa LLM
@@ -273,7 +365,8 @@ Responda APENAS em JSON válido:
                 result["transcricao"], 
                 duration=duration,
                 rms=rms,
-                is_beep=is_beep
+                is_beep=is_beep,
+                forensic_data=forensic_context
             )
             
             # Sleep só se realmente chamou API (tem resposta)
@@ -590,6 +683,16 @@ Responda APENAS em JSON válido:
         except Exception as e:
             print(f"⚠️  Aviso: Não foi possível gerar dashboard Excel: {e}")
             print("   (O CSV foi salvo normalmente)")
+        # 2. Gera Relatórios de IA (Automático)
+        if ai_reviewer:
+            try:
+                print("\n🧠 Iniciando revisão automática via IA...")
+                # O script ai_reviewer usa o path relativo da biblioteca google-genai
+                ai_reviewer.run_audit(output_csv)
+            except Exception as e:
+                print(f"⚠️ Erro ao gerar AI Review: {e}")
+        else:
+            print("\n⚠️ Script ai_reviewer não encontrado. Pulando revisão de IA.")
 
         # Organização dos Arquivos
         if organize:
@@ -598,44 +701,25 @@ Responda APENAS em JSON válido:
             self.organize_files(results, base_organized_dir)
             
             # Copia os relatórios para dentro da pasta organizada (Pedido do usuário)
-            print("   📑 Copiando relatórios para a pasta organizada...")
             try:
-                import shutil
-                # Copia CSV
-                csv_filename = os.path.basename(output_csv)
-                shutil.copy2(output_csv, os.path.join(base_organized_dir, csv_filename))
-                
-                # Copia Excel (se foi gerado)
+                # Copia CSV e Excel
+                shutil.copy2(output_csv, os.path.join(base_organized_dir, os.path.basename(output_csv)))
                 if excel_path and os.path.exists(excel_path):
-                    xlsx_filename = os.path.basename(excel_path)
-                    shutil.copy2(excel_path, os.path.join(base_organized_dir, xlsx_filename))
-                    print(f"   ✅ Relatórios copiados para: {base_organized_dir}")
-            except Exception as e:
-                print(f"   ⚠️ Falha ao copiar relatórios para pasta organizada: {e}")
-            
-            # Chama AI Reviewer automaticamente
-            try:
-                print("\n🧠 Iniciando revisão automática via IA...")
-                import subprocess
-                import sys
-                reviewer_script = "scripts/ai_reviewer.py"
-                if not os.path.exists(reviewer_script):
-                    reviewer_script = "../scripts/ai_reviewer.py"
-                
-                if os.path.exists(reviewer_script):
-                    # Usa o CSV na pasta organizada
-                    csv_in_organized = os.path.join(base_organized_dir, csv_filename)
-                    subprocess.run([sys.executable, reviewer_script, csv_in_organized], check=False)
+                    shutil.copy2(excel_path, os.path.join(base_organized_dir, os.path.basename(excel_path)))
+
+                # Copia Relatórios de IA (Markdown)
+                import glob
+                base_name = os.path.basename(output_csv).replace(".csv", "")
+                md_reports = glob.glob(os.path.join(output_dir, f"REVIEW_IA_*{base_name}*.md"))
+                for md_path in md_reports:
+                    shutil.copy2(md_path, os.path.join(base_organized_dir, os.path.basename(md_path)))
                     
-                    # Move o review gerado para a pasta organizada (se ainda não estiver lá)
-                    review_name = f"REVIEW_IA_{csv_filename.replace('.csv', '.md')}"
-                    review_path = os.path.join(base_organized_dir, review_name)
-                    if os.path.exists(review_path):
-                        print(f"   ✅ Review IA gerado: {review_name}")
-                else:
-                    print(f"   ⚠️ Script ai_reviewer.py não encontrado.")
+                print(f"✅ Relatórios copiados para: {base_organized_dir}")
             except Exception as e:
-                print(f"   ⚠️ Erro ao executar AI Reviewer: {e}")
+                print(f"⚠️ Erro ao copiar relatórios para pasta organizada: {e}")
+
+            
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Classificador Inteligente com LLM")
