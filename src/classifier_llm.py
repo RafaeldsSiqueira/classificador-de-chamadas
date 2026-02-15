@@ -11,14 +11,14 @@ import sys
 import sys
 try:
     # Tenta importar módulos forenses
-    from src.forensic_analyzer import compute_forensic_score
+    from src.forensic_analyzer import compute_forensic_score, analyze_spectral_features
     from src.diarization import SpeakerDiarizer
     FORENSIC_AVAILABLE = True
 except ImportError:
     # Tenta caminho relativo se rodando da raiz
     try:
         sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-        from src.forensic_analyzer import compute_forensic_score
+        from src.forensic_analyzer import compute_forensic_score, analyze_spectral_features
         from src.diarization import SpeakerDiarizer
         FORENSIC_AVAILABLE = True
     except ImportError:
@@ -46,7 +46,7 @@ class SmartCallClassifier(CallClassifier):
         
         # Configuração Forense
         self.forensic_enabled = FORENSIC_AVAILABLE
-        self.diarizer = None # Lazy loading
+        # Herda self.diarizer do parent (CallClassifier) — NÃO sobrescrever com None!
 
         if not self.api_key:
             print("⚠️ AVISO: GEMINI_API_KEY não encontrada. A análise inteligente será pulada.")
@@ -304,24 +304,38 @@ Responda APENAS em JSON válido:
         if self.forensic_enabled and (force_llm or "HUMANO" in classification_upper):
             print(f"   🕵️‍♂️ Iniciando Análise Forense Avançada...")
             try:
+                # 1. Inicializar Diarizador (lazy loading)
                 if self.diarizer is None:
                     self.diarizer = SpeakerDiarizer()
+                    self.diarizer.load_model()
                 
-                # Executa análise completa
-                # Import librosa safely
-                import librosa
-                # Carrega audio para análise espectral
-                y, sr = librosa.load(file_path, sr=None)
+                # 2. Executar Diarização (com auto-healing de ADPCM)
+                diar_result = self.diarizer.process_file(file_path)
                 
-                forensic_result = compute_forensic_score(
-                    file_path=file_path,
-                    diarizer=self.diarizer,
-                    whisper_text=result.get("transcricao", ""),
-                    y=y, sr=sr
+                num_speakers = diar_result.get("num_speakers", 0)
+                overlap_ratio = diar_result.get("overlap_ratio", 0.0)
+                turns = diar_result.get("turns", 0)
+                is_likely_human = diar_result.get("is_likely_human_dialogue", False)
+                
+                print(f"   📊 Diarização: {num_speakers} falantes, overlap={overlap_ratio:.2%}, turnos={turns}")
+                
+                # 3. Análise Espectral (usa module forense com auto-healing)
+                spectral = analyze_spectral_features(file_path)
+                
+                # 4. Calcular Score Forense (com assinatura correta)
+                score, details = compute_forensic_score(
+                    overlap_ratio=overlap_ratio,
+                    turns=turns,
+                    spectral=spectral,
+                    num_speakers=num_speakers,
+                    transcricao=result.get("transcricao", ""),
+                    is_likely_human_dialogue=is_likely_human
                 )
                 
-                score = forensic_result.get("score", 0.0)
-                print(f"   📊 Score Forense: {score:.2f} ({forensic_result.get('verdict')})")
+                verdict = "ROBÔ" if score > 0.4 else ("HUMANO" if score < -0.2 else "INCERTO")
+                print(f"   📊 Score Forense: {score:.2f} ({verdict})")
+                if details:
+                    print(f"   📋 Detalhes: {', '.join(details)}")
                 
                 # Decisão Automática (Curto-Circuito)
                 if score >= 0.4:
@@ -335,8 +349,16 @@ Responda APENAS em JSON válido:
                      print(f"   👤 Forense confirmou HUMANO com alta confiança.")
                      # Segue para LLM passar contexto completo, mas com forte viés humano
                 
-                # Se incerto ou se precisa de análise de conteúdo humano, passamos o contexto
-                forensic_context = forensic_result
+                # Montar contexto forense para o LLM
+                forensic_context = {
+                    "score": score,
+                    "verdict": verdict,
+                    "details": details,
+                    "num_speakers": num_speakers,
+                    "overlap_ratio": overlap_ratio,
+                    "turns": turns,
+                    "spectral": spectral,
+                }
                 
             except Exception as e:
                 print(f"   ⚠️ Erro na análise forense: {e}")

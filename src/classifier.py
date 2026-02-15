@@ -88,10 +88,12 @@ class CallClassifier:
             "tchau, tchau.",
         ]
         
-        # Tenta carregar padrões automaticamente padrão
-        default_patterns_file = "Audio de atendimento de padrão conhecido/resumo_padroes_identificados.csv"
-        if os.path.exists(default_patterns_file):
-            self.load_patterns_from_csv(default_patterns_file)
+        # Os 22 padrões legados foram migrados e incorporados aos 84 padrões do RAG.
+        # Carregá-los separadamente é redundante e pode causar confusão.
+        # Mantido comentado para referência:
+        # default_patterns_file = "Audio de atendimento de padrão conhecido/resumo_padroes_identificados.csv"
+        # if os.path.exists(default_patterns_file):
+        #     self.load_patterns_from_csv(default_patterns_file)
 
     def is_hallucination(self, text):
         """

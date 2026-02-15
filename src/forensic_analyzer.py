@@ -8,10 +8,34 @@ def analyze_spectral_features(audio_path, duration_limit=10):
     """
     Extrai características espectrais (físicas) do áudio para detectar sinais de síntese.
     Analisa apenas os primeiros segundos para performance.
+    Inclui auto-healing para arquivos ADPCM que librosa não consegue ler diretamente.
     """
     try:
         y, sr = librosa.load(audio_path, duration=duration_limit)
-        
+    except Exception as e_load:
+        # Auto-healing: tenta converter ADPCM/GSM via ffmpeg
+        logging.warning(f"⚠️ librosa falhou em {os.path.basename(audio_path)} ({e_load}). Tentando converter via ffmpeg...")
+        try:
+            import subprocess
+            import tempfile
+            tmp_file = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+            tmp_path = tmp_file.name
+            tmp_file.close()
+            
+            subprocess.run([
+                "ffmpeg", "-y", "-i", audio_path,
+                "-ar", "16000", "-ac", "1", "-acodec", "pcm_s16le",
+                tmp_path
+            ], capture_output=True, check=True)
+            
+            y, sr = librosa.load(tmp_path, duration=duration_limit)
+            os.unlink(tmp_path)
+            logging.info(f"✅ Conversão de resgate bem sucedida para análise espectral")
+        except Exception as e_conv:
+            logging.warning(f"Erro na conversão de resgate espectral: {e_conv}")
+            return None
+    
+    try:
         # 1. Spectral Rolloff (Corte de frequências)
         # Codecs telefônicos e audio sintético tendem a ter corte abrupto
         rolloff = librosa.feature.spectral_rolloff(y=y, sr=sr, roll_percent=0.85)
