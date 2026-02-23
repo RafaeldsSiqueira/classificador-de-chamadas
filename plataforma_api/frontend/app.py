@@ -17,8 +17,16 @@ st.set_page_config(
 
 # Configurações de API e Caminhos
 API_URL = os.getenv("API_URL", "http://api:8000")
+API_SECRET_KEY = os.getenv("API_SECRET_KEY", "")
 DATA_DIR = "/app/data" # Volume montado
 RELATORIOS_DIR = "/app/relatorios"
+
+def api_headers():
+    """Retorna os headers HTTP com a chave de autenticação configurada."""
+    h = {}
+    if API_SECRET_KEY:
+        h["X-API-Key"] = API_SECRET_KEY
+    return h
 
 # --- THEME & CSS (TotalIP Professional Dark) ---
 st.markdown("""
@@ -137,7 +145,7 @@ def show_dashboard():
     st.markdown("Visão consolidada da performance de classificação.")
     
     try:
-        response = requests.get(f"{API_URL}/v1/metrics", timeout=5)
+        response = requests.get(f"{API_URL}/v1/metrics", headers=api_headers(), timeout=5)
         metrics = response.json() if response.status_code == 200 else {}
     except:
         metrics = {}
@@ -275,7 +283,7 @@ def show_upload():
                     try:
                         # Envia o arquivo para a API real
                         files = {"file": (f.name, f.getvalue(), f.type or "audio/wav")}
-                        response = requests.post(f"{API_URL}/v1/classify", files=files, timeout=30)
+                        response = requests.post(f"{API_URL}/v1/classify", files=files, headers=api_headers(), timeout=30)
                         
                         if response.status_code == 202:
                             sucesso += 1
@@ -322,7 +330,7 @@ def show_audit():
         st.subheader("Chamadas Recentes")
         
         try:
-            response = requests.get(f"{API_URL}/v1/calls?limit=50", timeout=5)
+            response = requests.get(f"{API_URL}/v1/calls?limit=50", headers=api_headers(), timeout=5)
             calls = response.json() if response.status_code == 200 else []
         except:
             calls = []

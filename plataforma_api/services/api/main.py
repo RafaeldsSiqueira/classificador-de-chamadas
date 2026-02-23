@@ -1,19 +1,83 @@
-from fastapi import FastAPI, UploadFile, File, BackgroundTasks
+from fastapi import FastAPI, UploadFile, File, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 import uuid
 import os
 from datetime import datetime
 
-# Configuração Global
-# CELERY_BROKER removido (agora usa Redis direto)
+# ==============================================================================
+# CONFIGURAÇÃO DA API
+# ==============================================================================
+
+API_SECRET_KEY = os.getenv("API_SECRET_KEY", "")  # Obrigatório em produção
 
 app = FastAPI(
-    title="Call Classifier API",
-    version="4.0.0",
-    description="API para classificação de chamadas e detector de caixa postal."
+    title="CCT Call Classifier API",
+    version="4.1.0",
+    description="""
+## API de Classificação de Chamadas (v4.1)
+
+Classifica automaticamente gravações telefônicas em categorias:
+- **HUMANO (Atendimento)** - Pessoa real atendeu
+- **MÁQUINA (Voicemail/URA)** - Caixa postal ou URA
+- **LIGAÇÃO MUDA** - Sem áudio detectado
+- **CLIENTE MUDO** - Áudio presente mas sem fala
+- **ANÚNCIO DE OPERADORA** - Mensagem de erro da operadora
+
+## Autenticação
+Todas as rotas `/v1/` exigem o header `X-API-Key`.  
+Configure sua chave no `.env` com `API_SECRET_KEY`.
+
+```bash
+curl -H "X-API-Key: sua-chave-aqui" http://servidor:8000/v1/metrics
+```
+    """,
+    docs_url="/docs",
+    redoc_url="/redoc"
 )
 
-# Modelo de resposta
+# ==============================================================================
+# MIDDLEWARE DE AUTENTICAÇÃO (API KEY)
+# ==============================================================================
+
+ROTAS_PUBLICAS = ["/", "/docs", "/redoc", "/openapi.json"]
+
+@app.middleware("http")
+async def api_key_middleware(request: Request, call_next):
+    """
+    Valida o header X-API-Key em todas as rotas /v1/.
+    Rotas públicas (/ , /docs, /redoc) não exigem autenticação.
+    Se API_SECRET_KEY não estiver configurada no .env, a autenticação é bypassada (modo dev).
+    """
+    path = request.url.path
+
+    # Rotas públicas não precisam de chave
+    if path in ROTAS_PUBLICAS or not path.startswith("/v1/"):
+        return await call_next(request)
+
+    # Se não há chave configurada no servidor, modo dev - avisa mas permite
+    if not API_SECRET_KEY:
+        return await call_next(request)
+
+    # Valida a chave do header
+    client_key = request.headers.get("X-API-Key", "")
+    if client_key != API_SECRET_KEY:
+        return JSONResponse(
+            status_code=401,
+            content={
+                "error": "Unauthorized",
+                "message": "X-API-Key inválida ou ausente. Verifique o header da requisição.",
+                "hint": "Adicione o header: X-API-Key: <sua-chave>"
+            }
+        )
+
+    return await call_next(request)
+
+
+# ==============================================================================
+# MODELOS
+# ==============================================================================
+
 class JobResponse(BaseModel):
     job_id: str
     status: str
@@ -21,54 +85,74 @@ class JobResponse(BaseModel):
     message: str = ""
     error: str = None
 
-@app.get("/")
-def health_check():
-    return {"status": "online", "service": "api-gateway", "version": "4.0.0"}
 
-@app.post("/v1/classify", response_model=JobResponse)
+# ==============================================================================
+# ENDPOINTS
+# ==============================================================================
+
+@app.get("/", tags=["Sistema"])
+def health_check():
+    """✅ Verifica se a API está online. Rota pública, sem autenticação."""
+    auth_mode = "autenticação habilitada" if API_SECRET_KEY else "⚠️ sem autenticação (dev mode)"
+    return {
+        "status": "online",
+        "service": "CCT Call Classifier API",
+        "version": "4.1.0",
+        "auth": auth_mode
+    }
+
+
+@app.post("/v1/classify", response_model=JobResponse, tags=["Classificação"],
+          summary="Enviar áudio para classificação",
+          description="""
+Envia um arquivo de áudio para a fila de processamento.
+Retorna um `job_id` para acompanhar via `GET /v1/jobs/{job_id}`.
+
+**Autenticação:** Header `X-API-Key` obrigatório.
+
+**Exemplo:**
+```bash
+curl -X POST http://servidor:8000/v1/classify \\
+     -H "X-API-Key: sua-chave" \\
+     -F "file=@ligacao.wav"
+```
+""")
 async def classify_audio(file: UploadFile = File(...)):
-    """
-    Recebe um arquivo de áudio e enfileira para processamento.
-    """
     job_id = str(uuid.uuid4())
-    
-    # 1. Salva o arquivo no volume compartilhado
-    # O worker precisa acessar esse arquivo.
+
     temp_dir = "/tmp/uploads"
     os.makedirs(temp_dir, exist_ok=True)
     internal_file_path = f"{temp_dir}/{job_id}_{file.filename}"
-    
+
     with open(internal_file_path, "wb+") as file_object:
         file_object.write(file.file.read())
-    
-    # 2. Enfileira Tarefa (Redis Raw)
-    # Formato esperado pelo worker_redis.py
+
     import json
     import redis
-    
+
     REDIS_HOST = os.getenv("REDIS_HOST", "redis-service")
     REDIS_PORT = int(os.getenv("REDIS_PORT", 6379))
     QUEUE_NAME = "filas:processamento"
 
     try:
         r = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, db=0)
-        
+
         job_payload = {
             "job_id": job_id,
-            "file_path": internal_file_path, # O worker precisa ter acesso a este path (Volume Compartilhado)
+            "file_path": internal_file_path,
             "original_filename": file.filename,
             "created_at": datetime.now().isoformat()
         }
-        
+
         r.rpush(QUEUE_NAME, json.dumps(job_payload))
-        
+
     except Exception as e:
         return {
             "job_id": job_id,
             "status": "error",
             "message": f"Erro ao conectar no Redis: {str(e)}"
         }
-    
+
     return {
         "job_id": job_id,
         "status": "queued",
@@ -76,39 +160,56 @@ async def classify_audio(file: UploadFile = File(...)):
         "message": "Áudio enviado para fila de processamento."
     }
 
-@app.get("/v1/jobs/{job_id}")
+
+@app.get("/v1/jobs/{job_id}", tags=["Classificação"],
+         summary="Consultar resultado de uma classificação",
+         description="""
+Consulta o status e resultado de um job enviado anteriormente.
+
+**Status possíveis:**
+- `queued` / `processing`: ainda não terminou, aguarde e consulte novamente
+- `completed`: processado com sucesso, resultado disponível no campo `result`
+- `failed`: erro durante processamento
+
+**Exemplo de retorno quando concluído:**
+```json
+{
+  "job_id": "abc-123",
+  "status": "completed",
+  "result": {
+    "classificacao_final": "HUMANO (Atendimento)",
+    "transcricao_formatada": "Alô, bom dia!"
+  }
+}
+```
+""")
 def get_job_status(job_id: str):
-    """
-    Consulta o status real do job no Redis.
-    """
     import json
     import redis
-    
+
     REDIS_HOST = os.getenv("REDIS_HOST", "redis-service")
     REDIS_PORT = int(os.getenv("REDIS_PORT", 6379))
-    
+
     try:
         r = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, db=0, decode_responses=True)
-        
-        # Tentativa 1: Verificar se existe resultado final
+
         result_key = f"job:{job_id}:result"
         result_json = r.get(result_key)
-        
+
         if result_json:
             return {
                 "job_id": job_id,
                 "status": "completed",
                 "result": json.loads(result_json)
             }
-            
-        # Tentativa 2: Se não tem resultado, assume que está queued ou processing (simplificação)
-        # Idealmente teríamos uma chave de status
+
         return {
             "job_id": job_id,
-            "status": "processing", # ou queued
-            "result": None
+            "status": "processing",
+            "result": None,
+            "message": "Job ainda em processamento. Consulte novamente em alguns segundos."
         }
-        
+
     except Exception as e:
         return {
             "job_id": job_id,
@@ -116,72 +217,81 @@ def get_job_status(job_id: str):
             "error": str(e)
         }
 
-@app.get("/v1/metrics")
+
+@app.get("/v1/metrics", tags=["Dashboard"],
+         summary="Métricas consolidadas de todos os jobs",
+         description="""
+Retorna estatísticas agregadas de tudo que já foi processado.
+Ideal para alimentar dashboards externos (Power BI, Grafana, Metabase).
+
+**Retorna:**
+- `total_processed`: total de áudios classificados
+- `categories`: contagem por categoria de classificação
+- `top_rag_patterns`: Top 5 padrões RAG mais frequentes
+""")
 def get_metrics():
-    """
-    Agrega métricas básicas dos jobs finalizados no Redis para o Dashboard.
-    """
     import json
     import redis
-    
+
     REDIS_HOST = os.getenv("REDIS_HOST", "redis-service")
     REDIS_PORT = int(os.getenv("REDIS_PORT", 6379))
-    
+
     try:
         r = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, db=0, decode_responses=True)
-        # Pega todas as chaves de resultado
         keys = r.keys("job:*:result")
-        
+
         metrics = {
             "total_processed": len(keys),
             "categories": {},
             "rag_patterns": {}
         }
-        
+
         for key in keys:
             try:
                 result = json.loads(r.get(key))
                 cat = result.get("classificacao_final", "DESCONHECIDO")
-                
-                # Conta Categorias
+
                 if cat not in metrics["categories"]:
                     metrics["categories"][cat] = 0
                 metrics["categories"][cat] += 1
-                
-                # Conta Padrões RAG (se classificado por RAG)
+
                 if result.get("rag_match") and result.get("rag_pattern_id"):
                     pattern = result.get("rag_pattern_id")
                     if pattern not in metrics["rag_patterns"]:
                         metrics["rag_patterns"][pattern] = 0
                     metrics["rag_patterns"][pattern] += 1
-                    
+
             except Exception:
                 continue
-                
-        # Pega os Top 5 Padrões RAG
+
         sorted_rag = dict(sorted(metrics["rag_patterns"].items(), key=lambda item: item[1], reverse=True)[:5])
         metrics["top_rag_patterns"] = sorted_rag
-                
+
         return metrics
-        
+
     except Exception as e:
         return {"error": str(e)}
 
-@app.get("/v1/calls")
+
+@app.get("/v1/calls", tags=["Auditoria"],
+         summary="Histórico recente de chamadas classificadas",
+         description="""
+Retorna as últimas chamadas processadas com seus detalhes.
+Usado pelo Player de Auditoria no Dashboard.
+
+**Parâmetro:** `?limit=50` (padrão) — quantos registros retornar.
+""")
 def get_calls(limit: int = 50):
-    """
-    Retorna a lista dos últimos requests processados para alimentar o Player de Auditoria.
-    """
     import json
     import redis
-    
+
     REDIS_HOST = os.getenv("REDIS_HOST", "redis-service")
     REDIS_PORT = int(os.getenv("REDIS_PORT", 6379))
-    
+
     try:
         r = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, db=0, decode_responses=True)
         keys = r.keys("job:*:result")
-        
+
         calls = []
         for key in keys:
             try:
@@ -197,12 +307,9 @@ def get_calls(limit: int = 50):
                 })
             except Exception:
                 continue
-                
-        # Ordena pelos mais recentes (assumindo que foram processados por último)
-        # Como o Redis keys() não garante ordem, o ideal seria usar ZSET, mas vamos fazer um reverse sort simples por len temporário
+
         calls.reverse()
         return calls[:limit]
-        
+
     except Exception as e:
         return {"error": str(e)}
-
