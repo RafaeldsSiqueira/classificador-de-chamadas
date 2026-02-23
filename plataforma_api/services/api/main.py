@@ -1,5 +1,6 @@
-from fastapi import FastAPI, UploadFile, File, Request
+from fastapi import FastAPI, UploadFile, File, Request, Security, HTTPException
 from fastapi.responses import JSONResponse
+from fastapi.security import APIKeyHeader
 from pydantic import BaseModel
 import uuid
 import os
@@ -10,6 +11,9 @@ from datetime import datetime
 # ==============================================================================
 
 API_SECRET_KEY = os.getenv("API_SECRET_KEY", "")  # Obrigatório em produção
+
+# Define o esquema de segurança (aparece como botão Authorize no Swagger UI)
+api_key_scheme = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 app = FastAPI(
     title="CCT Call Classifier API",
@@ -25,8 +29,8 @@ Classifica automaticamente gravações telefônicas em categorias:
 - **ANÚNCIO DE OPERADORA** - Mensagem de erro da operadora
 
 ## Autenticação
-Todas as rotas `/v1/` exigem o header `X-API-Key`.  
-Configure sua chave no `.env` com `API_SECRET_KEY`.
+Clique no botão **Authorize 🔓** acima e insira sua chave API para testar endpoints protegidos.  
+Em código, envie o header `X-API-Key` em todas as requisições `/v1/`:
 
 ```bash
 curl -H "X-API-Key: sua-chave-aqui" http://servidor:8000/v1/metrics
@@ -35,6 +39,32 @@ curl -H "X-API-Key: sua-chave-aqui" http://servidor:8000/v1/metrics
     docs_url="/docs",
     redoc_url="/redoc"
 )
+
+# Injeta o esquema de segurança no OpenAPI para aparecer o botão Authorize
+from fastapi.openapi.utils import get_openapi
+
+def custom_openapi():
+    if app.openapi_schema:
+        return app.openapi_schema
+    schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        description=app.description,
+        routes=app.routes,
+    )
+    schema["components"]["securitySchemes"] = {
+        "ApiKeyAuth": {
+            "type": "apiKey",
+            "in": "header",
+            "name": "X-API-Key"
+        }
+    }
+    schema["security"] = [{"ApiKeyAuth": []}]
+    app.openapi_schema = schema
+    return schema
+
+app.openapi = custom_openapi
+
 
 # ==============================================================================
 # MIDDLEWARE DE AUTENTICAÇÃO (API KEY)

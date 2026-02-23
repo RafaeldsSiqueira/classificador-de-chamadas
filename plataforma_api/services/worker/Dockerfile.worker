@@ -1,39 +1,40 @@
-# Dockerfile.worker (Pesado)
-# Contém Whisper, Pyannote, Torch e Drivers NVIDIA
+# ==============================================================================
+# Dockerfile.worker (Container Pesado de Processamento)
+# Contém: Whisper Large-v3-Turbo, Pyannote, Torch, FFmpeg
+# Não inclui: cache de modelos (gerado em runtime via volume)
+# ==============================================================================
 
 FROM python:3.10-slim
 
 WORKDIR /app
 
-# Instala dependências do sistema (ffmpeg, git, libsndfile)
-RUN apt-get update && apt-get install -y \
+# ---- Dependências do Sistema ----
+RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     git \
     libsndfile1 \
     && rm -rf /var/lib/apt/lists/*
 
+# ---- Dependências Python ----
+# Instala a partir do requirements.txt completo (Whisper, Pyannote, etc)
 COPY requirements.txt .
-
-# Instala TODAS as dependências (Torch, Whisper, etc)
 RUN pip install --no-cache-dir -r requirements.txt
-RUN pip install "celery[redis]"
 
-# Copia código fonte
+# ---- Código Fonte ----
 COPY src/ /app/src/
-# Copia código do Worker (está em plataforma_api/services/worker)
-# Copia código do Worker (está em plataforma_api/services/worker)
+COPY scripts/ /app/scripts/
 COPY plataforma_api/services/worker/ /app/services/worker/
-COPY .env /app/.env
 
-# Copia Base Vetorial (RAG) - CRÍTICO
+# ---- Base Vetorial RAG (baked na imagem como fallback) ----
+# NOTA: O volume montado via docker-compose tem prioridade sobre este COPY.
+# Isso permite que o RAG seja atualizado sem rebuild.
 COPY data/ /app/data/
 
-# Variáveis de ambiente padrão
-# Copia a pasta de scripts (onde está o worker_redis.py)
-COPY scripts/ /app/scripts/
+# ---- PYTHONPATH: Garanta que o código seja encontrado ----
+ENV PYTHONPATH=/app:/app/src
 
-# Define PYTHONPATH para incluir a raiz e src
-ENV PYTHONPATH=/app/src:/app
+# ---- Porta de Healthcheck (opcional, para monitoramento) ----
+# Sem porta exposta — worker consome da fila Redis, não serve HTTP
 
-# Comando de start (Worker Redis Puro)
+# ---- Comando de Start ----
 CMD ["python3", "-u", "scripts/worker_redis.py"]
