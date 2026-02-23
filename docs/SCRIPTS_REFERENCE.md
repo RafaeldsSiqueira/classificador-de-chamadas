@@ -343,16 +343,114 @@ HF_TOKEN=...                # Diarização (pyannote)
 
 | Script | Frequência | Propósito | Output |
 |--------|-----------|-----------|--------|
-| **processamento_lote.py** | 🔴 Diário | Processar lotes | CSV, Excel, pastas |
+| **processamento_lote.py** | 🔴 Diário | Processar lotes via terminal | CSV, Excel, pastas |
+| **worker_redis.py** | 🔴 Contínuo | Processar lotes via API (Docker) | Redis → result |
 | **ai_reviewer.py** | 🟡 Semanal | Insights gerenciais | Markdown executivo |
 | **reconstruir_rag.py** | 🟢 Mensal | Atualizar RAG | vector_store.json |
 | **limpar_padroes_humanos.py** | 🟢 Trimestral | Limpeza qualidade | Quarentena + CSV |
 | **analisar_padroes_rag.py** | 🟡 Semanal | Auditoria RAG | Console stats |
+| **audit_cleanup.py** | 🟡 Semanal | Auditoria + limpeza integrada | CSV + quarentena |
+| **stress_test.py** | 🔵 Ad-hoc | Teste de carga da API | Console stats |
+| **preparar_producao.sh** | 🔵 Release | Empacotar para produção | .zip limpo |
 | **auditoria_mudos.py** | 🔵 Ad-hoc | Debug mudos | Console table |
 | **compare_classification_reports.py** | 🔵 Ad-hoc | A/B testing | Console diff |
 | **stats_tempo.py** | 🔵 Ad-hoc | Benchmarking | Console stats |
 
 ---
 
-**Última atualização:** 08/02/2026 (v3.3)  
-**Scripts documentados:** 10
+## 🐳 Scripts da Plataforma API (Docker)
+
+### 11. `scripts/worker_redis.py` 🔄
+
+**Propósito:** Worker que consome jobs da fila Redis e processa áudios via API.
+
+**Quando usar:**
+- Quando o sistema está rodando em **modo API** (Docker)
+- É iniciado automaticamente pelo `docker compose up`
+- **Não rodar manualmente** — gerenciado pelo container `call-classifier-worker`
+
+**Como monitorar:**
+```bash
+docker logs -f call-classifier-worker
+```
+
+**Fluxo:**
+```
+API recebe áudio → Redis enfileira → worker_redis.py processa → Redis salva resultado
+```
+
+---
+
+### 12. `scripts/stress_test.py` 🔥
+
+**Propósito:** Envia N áudios simultaneamente para a API para testar carga e estabilidade.
+
+**Quando usar:**
+- Antes de colocar em produção
+- Verificar se o Redis e o Worker aguentam pico de chamadas
+- Medir latência média de processamento
+
+**Uso:**
+```bash
+# Teste com 50 áudios simultâneos
+python3 scripts/stress_test.py --audio audio.wav --n 50 --url http://localhost:8000
+
+# Teste com autenticação
+python3 scripts/stress_test.py --audio audio.wav --n 100 \
+    --url http://IP_SERVIDOR:8000 \
+    --key cct-api-bc777078e8eb1e43704a6a2000ac44cf
+```
+
+**Output:**
+- Jobs enviados/concluídos
+- Taxa de sucesso (%)
+- Tempo médio de processamento por áudio
+
+---
+
+### 13. `plataforma_api/scripts/preparar_producao.sh` 📦
+
+**Propósito:** Empacota apenas os arquivos essenciais do projeto para distribuição limpa.
+
+**Quando usar:**
+- Antes de migrar para um novo servidor
+- Criar um release para distribuição
+- Evitar que caches pesados (modelos HuggingFace, pastas temporárias) vão junto
+
+**Uso:**
+```bash
+# Rodar da RAIZ do projeto
+bash plataforma_api/scripts/preparar_producao.sh
+```
+
+**Output:**
+- Arquivo `classificador_producao_YYYYMMDD.zip` na raiz do projeto
+- Contém: `src/`, `scripts/`, `data/`, `plataforma_api/`, `.env.example`, `requirements.txt`
+- **Exclui:** `venv/`, caches HuggingFace, `.git/`, logs, áudios temporários
+
+> **Ver também:** `plataforma_api/docs/GUIA_MIGRACAO_PRODUCAO.md` para o passo a passo completo de migração.
+
+---
+
+## ⚙️ Configuração Necessária
+
+**Variáveis de Ambiente (.env):**
+```bash
+GEMINI_API_KEY=...          # Para ai_reviewer, reconstruir_rag, classificação LLM
+GEMINI_API_KEY_2=...        # Rotação de chaves
+GEMINI_API_KEY_3=...
+GROQ_API_KEY=...            # Fallback LLM
+HF_TOKEN=...                # Diarização (pyannote)
+API_SECRET_KEY=...          # Autenticação da API REST (X-API-Key)
+```
+
+**Dependências:**
+- Python 3.10+
+- Pacotes: Ver `requirements.txt`
+- ffmpeg (para processamento de áudio)
+- Docker + Docker Compose (para modo API)
+
+---
+
+**Última atualização:** 23/02/2026 (v4.0)  
+**Scripts documentados:** 13

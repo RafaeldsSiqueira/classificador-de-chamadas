@@ -44,28 +44,50 @@ Se a coluna **metodo** mostrar `IA: ...`, significa que o áudio era complexo e 
 
 ---
 
-## ⚠️ Instalação e Migração (Nota Técnica)
+## ⚠️ Instalação e Migração para Novo Servidor
 
-Se você precisar **reinstalar o sistema** ou **mudar de servidor**, fique atento ao "Token da Hugging Face".
+Se você precisar **reinstalar o sistema** ou **mudar de servidor**, siga o guia completo:
 
-### O que é?
-Para a funcionalidade de **Diarização** (saber quantas pessoas estão falando), o sistema baixa um modelo protegido chamado `pyannote`.
+📖 **`plataforma_api/docs/GUIA_MIGRACAO_PRODUCAO.md`** — Passo a passo completo de instalação com Docker.
 
-### Como configurar em novo servidor?
-Você precisará adicionar seu token no arquivo `.env`:
+**Resumo rápido:**
+1. Clone o repositório na nova máquina
+2. Copie `.env.example` → `.env` e preencha suas chaves
+3. `cd plataforma_api && docker compose up -d`
+4. Aguarde o download dos modelos (~10-20 min no primeiro boot)
 
-1.  Crie uma conta gratuita em [huggingface.co](https://huggingface.co/settings/tokens).
-2.  Gere um token do tipo "Read" (Leitura).
-3.  Adicione no arquivo `.env`:
-    ```bash
-    HF_TOKEN=seu_token_que_começa_com_hf_...
-    ```
-
-
-> **Nota:** Se o sistema já está rodando, isso não é necessário, pois o modelo já está salvo no "cache" do computador.
+> **Token HuggingFace:** Obrigatório para diarização. Gere em [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) e adicione ao `.env` como `HF_TOKEN=hf_...`
 
 ---
 
+## 🖥️ Painel de Operação (Streamlit Dashboard) — v4.0+
+
+A partir da **v4.0**, o sistema possui um **painel web** que substitui os scripts de terminal para operação diária.
+
+### Como Acessar
+```
+http://IP_DO_SERVIDOR:8501
+```
+
+### O que você pode fazer no Painel
+
+| Aba | O que faz |
+|-----|----------|
+| **📊 Dashboard** | Gráficos de distribuição por categoria, top padrões RAG |
+| **⚡ Processamento** | Upload de lotes de áudios via interface web |
+| **🎧 Auditoria** | Player de chamadas com transcrição e classificação |
+| **📈 Relatórios** | Gerar e baixar Excel completo (`.xlsx`) com um clique |
+
+### Quando usar o Painel vs Terminal
+
+| Situação | Usar |
+|----------|------|
+| Operação diária, upload de lotes | **Painel Web** (:8501) |
+| Manutenção RAG, limpeza de padrões | **Terminal** (scripts/*.py) |
+| Integração com CRM/Discador | **API REST** (:8000/docs) |
+| Relatório executivo | **Painel Web** → aba Relatórios |
+
+> **Documentação da API REST:** `plataforma_api/docs/MANUAL_API_REST.md`
 
 ---
 
