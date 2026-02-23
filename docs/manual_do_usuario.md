@@ -9,7 +9,9 @@ Abaixo está o significado de cada coluna técnica que pode aparecer nos relató
 | Coluna | Significado | Exemplo / Detalhe |
 | :--- | :--- | :--- |
 | **arquivo** | Nome do arquivo de áudio processado. | `gravacao_123.WAV` |
-| **classificacao** | A categoria final definida pelo sistema. | `CLIENTE MUDO`, `ATENDIMENTO HUMANO` |
+| **"CLIENTE MUDO"** | 🔇 **É HUMANO??** (Atendeu mas não falou. Tratar como mudo) |
+| **"LIGAÇÃO MUDA"** | 🔇 **É ROBÔ** (Silêncio, Ruído ou Linha Travada) |
+
 | **is_beep** | Indica se foi detectado sinal de *bip* (caixa postal) no áudio. | `True` (Sim), `False` (Não) |
 | **transcricao_original** | O texto exato que o sistema "ouviu" na gravação. | "Alô, quem fala?", "Deixe seu recado..." |
 | **num_speakers** | Quantidade de vozes diferentes detectadas (Diarização). | `1` (só um falando), `2` (diálogo), `0` (silêncio) |
@@ -167,7 +169,30 @@ python3 scripts/limpar_padroes_humanos.py padrao983
 ```
 *(Substitua `padrao983` pelo nome da pasta que você quer auditar)*.
 
-### 5. Recuperação de Chaves em Outro PC
+*(Substitua `padrao983` pelo nome da pasta que você quer auditar)*.
+
+### 5. Limpeza em Massa (`scripts/mass_cleanup.py`) 🌪️
+> **Use para:** Fazer uma faxina geral em **todas** as pastas de robôs conhecidos de uma vez.
+
+Esta é a ferramenta principal para limpeza periódica. Ela:
+1.  Lê a lista de 30+ padrões que costumam ter ruído.
+2.  Carrega a IA uma única vez (economia de tempo).
+3.  Processa pasta por pasta automaticamente.
+4.  Aplica o **Tira-Teima (v3.8)** para resgatar humanos falsamente classificados como robôs.
+
+**Comando (Simulação):**
+```bash
+python3 scripts/mass_cleanup.py --dry-run
+```
+*Mostra o que seria feito sem mover nada.*
+
+**Comando (Real):**
+```bash
+python3 scripts/mass_cleanup.py
+```
+*Move os arquivos humanos para a pasta `quarentena_humanos`.*
+
+### 6. Recuperação de Chaves em Outro PC
 > **Segurança:** As chaves API não estão visíveis no GitHub, mas enviamos um "cofre" criptografado.
 
 Se você baixar este projeto em outro computador, rode:
@@ -215,7 +240,39 @@ Com a maior sensibilidade, o Whisper pode "alucinar" (inventar frases) em áudio
 *   **Lista de Bloqueio:** Frases como "Legenda por...", "Tchau tchau", "Obrigado por assistir" são bloqueadas imediatamente.
 *   **Lista de Resgate (Whitelist):** Se a transcrição contiver palavras-chave vitais (`deixe`, `recado`, `mensagem`, `caixa postal`), ela é **salva** como "ATENDIMENTO DE MÁQUINA", mesmo que contenha trechos alucinados, pois a presença dessas palavras confirma a natureza da chamada.
 
-### 3. Novos Padrões de Máquina
+### 3. Novos Padrões de Máquina (Regras de Dicionário)
 Foram adicionadas regras para classificar como "ATENDIMENTO DE MÁQUINA":
 *   **"Beleza":** Quando o áudio contém apenas essa palavra (comportamento comum de bots de teste/spam).
-*   **"Deixe-se" / "Deixa só":** Variações comuns de transcrição incorreta para "Deixe seu recado" em áudios rápidos/baixos.
+*   **"Deixe-se" / "Deixa só":** Variações comuns de transcrição incorreta para "Deixe seu recado".
+
+> **⚠️ Importante:** Estas regras agora são **subordinadas** ao Filtro Forense. Se o sistema detectar voz humana (diálogos, sobreposição), ele **igora** a regra do "Beleza" e manda para a IA decidir.
+
+### 4. Filtro Forense Universal (v3.6 - 15/02/2026) 🛡️
+Para evitar que mensagens de robô "contaminadas" com fala humana (ex: atendente entra na linha depois do robô) sejam classificadas erroneamente como "Máquina", implementamos o **Filtro Forense Prioritário**:
+
+1.  **Analisa Primeiro:** Antes de aceitar qualquer padrão conhecido (RAG) ou regra automática.
+2.  **Critério:** Se o áudio tem mais de 10 segundos, o sistema roda uma análise de "Diarização" (separação de vozes).
+3.  **Veto de Humano:** Se detectar características humanas fortes (múltiplos falantes, sobreposição de voz, tom emocional), o sistema **BLOQUEIA** a classificação automática de "Máquina" e força uma análise detalhada pela Inteligência Artificial.
+    *   *Objetivo:* Garantir que nenhum humano seja descartado acidentalmente, mesmo que fale frases parecidas com robô ("Alô, quem fala?").
+
+### 5. Reconstrução do RAG (Fase 4 - Pós-Limpeza) 🏗️
+Após limpar os "Humanos Infiltrados" com o script `mass_cleanup.py`, é necessário **reconstruir o cérebro do sistema** para que ele esqueça os erros do passado.
+
+**Passo a Passo:**
+1.  Garanta que a limpeza terminou (verifique se os arquivos errados foram movidos para `quarentena_humanos`).
+2.  Rode o reconstrutor:
+    ```bash
+    python3 scripts/reconstruir_rag.py
+    ```
+3.  **O que acontece:** O sistema lê apenas os arquivos que *sobraram* (os corretos) e cria um novo índice `vector_store.json`.
+### 6. Refinamento Automático "Tira-Teima" (v3.8 - 16/02/2026) 🧠
+O sistema agora possui uma etapa extra de inteligência para **resgatar humanos categorizados como robôs**.
+
+**O Problema:** 
+Robôs falam frases longas. Humanos às vezes também ("Oi, gostaria de falar com o fulano..."). A análise física (espectro) às vezes confunde os dois.
+
+**A Solução (Tira-Teima Integrado):**
+Ao limpar os padrões, se o sistema classifica algo como "ROBÔ" mas percebe características humanas suspeitas (perguntas curtas como "oi?", "alô?" ou diálogos longos), ele **PÁRA** e pede uma segunda opinião para a Inteligência Artificial (LLM).
+
+**Resultado:**
+Isso recupera cerca de **15-20%** de chamadas humanas que seriam descartadas incorretamente, sem que você precise fazer nada. O processo é automático dentro da limpeza em massa.

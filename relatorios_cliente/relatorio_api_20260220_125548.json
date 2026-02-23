@@ -1,0 +1,47 @@
+[
+  {
+    "job_id": "26c6a2fb-f302-4e9d-b5a9-cd9a1cc60eb9",
+    "filename": "1761822204.47129427.WAV",
+    "status": "completed",
+    "result": {
+      "arquivo": "26c6a2fb-f302-4e9d-b5a9-cd9a1cc60eb9_1761822204.47129427.WAV",
+      "caminho_completo": "/tmp/uploads/26c6a2fb-f302-4e9d-b5a9-cd9a1cc60eb9_1761822204.47129427.WAV",
+      "classificacao": "ATENDIMENTO DE MÁQUINA",
+      "detalhes": "A duração curta (6.0s) e o RMS médio baixo (0.0272) indicam que o áudio é uma mensagem automática. Além disso, não há beep detectado e o texto \"deixe-se.\" é um comando comum em mensagens de voz. O Score Forense não está disponível, mas a combinação de metadados e texto sugere fortemente que é uma mensagem de voz automática. (Conf: ALTA)",
+      "transcricao": "deixe-se.",
+      "duracao": 6.04,
+      "rms": 0.027219226583838463,
+      "is_beep": false,
+      "transcricao_original": "deixe-se.",
+      "num_speakers": 0,
+      "trocas_turno": 0,
+      "metodo": "Heurística",
+      "origem_conhecida": false,
+      "candidato_rag": true
+    }
+  },
+  {
+    "job_id": "c059499b-6fcb-431e-99c6-ef4357167f24",
+    "filename": "1761822208.47129499.WAV",
+    "status": "completed",
+    "result": {
+      "arquivo": "c059499b-6fcb-431e-99c6-ef4357167f24_1761822208.47129499.WAV",
+      "caminho_completo": "/tmp/uploads/c059499b-6fcb-431e-99c6-ef4357167f24_1761822208.47129499.WAV",
+      "classificacao": "ATENDIMENTO DE MÁQUINA",
+      "detalhes": "Atendimento após beep sem fala - RMS: 0.03128 - Dur: 31.8s (Linha presa longa) [Beep Detectado] [Confirmado Robô pelo Forense]",
+      "transcricao": "",
+      "duracao": 31.76,
+      "rms": 0.03127869963645935,
+      "is_beep": true,
+      "transcricao_original": "",
+      "num_speakers": 1,
+      "trocas_turno": 0,
+      "metodo": "Heurística (Beep)",
+      "origem_conhecida": false,
+      "candidato_rag": true,
+      "forensic_score": 0.4,
+      "forensic_details": "Zero Overlap com 2 turnos (Sequencial); Monólogo (1 falante)",
+      "overlap_ratio": 0.0
+    }
+  }
+]

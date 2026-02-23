@@ -1,0 +1,25 @@
+# Dockerfile.api (Leve)
+# Foca apenas em recevoir requisições e enfileirar no Redis
+
+FROM python:3.10-slim
+
+WORKDIR /app
+
+# Instala dependências básicas
+COPY requirements.txt .
+
+# Limpa o requirements.txt para instalar APENAS o necessário para a API
+# (Remove torch, whisper, etc para economizar espaço na imagem da API)
+RUN grep -E "fastapi|uvicorn|redis|pydantic|python-multipart|requests|python-dotenv" requirements.txt > requirements_api.txt && \
+    pip install --no-cache-dir -r requirements_api.txt
+
+# Copia código fonte (Contexto é a Raiz do Projeto ../)
+COPY src/ /app/src/
+# Copia o código específico da API (está em plataforma_api/services/api)
+COPY plataforma_api/services/api/ /app/services/api/
+
+# Expõe porta
+EXPOSE 8000
+
+# Comando de start
+CMD ["uvicorn", "services.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

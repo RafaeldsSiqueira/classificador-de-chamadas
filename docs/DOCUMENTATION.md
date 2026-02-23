@@ -350,6 +350,7 @@ sudo apt install ffmpeg
 pip install -r requirements.txt
 ```
 
+
 ### Dependências principais:
 
 ```
@@ -358,8 +359,9 @@ librosa>=0.10.0
 numpy>=1.24.0
 google-generativeai>=0.3.0
 groq>=0.4.0
-sentence-transformers>=2.2.0  <-- NOVO (RAG Local)
-scikit-learn>=1.3.0
+sentence-transformers>=2.2.0
+webrtcvad-wheels>=2.0.10  <-- NOVO (VAD Robusto)
+psutil>=5.9.0
 ```
 
 ### Configuração das APIs:
@@ -451,11 +453,13 @@ meu_classificador/
 ├── src/
 │   ├── classifier.py              # Classificador base (DSP + Whisper)
 │   ├── classifier_llm.py          # Classificador inteligente (+ LLM)
+│   ├── forensic_analyzer.py       # ✨ NOVO: Análise Espectral e Forense
 │   ├── rag_search.py              # Motor de busca semântica
 │   ├── padroes_operadoras.py     # ✨ NOVO: Padrões de operadoras
 │   └── generate_report.py        # Gerador de relatórios Excel
 ├── tests/
 │   ├── test_30_com_metadata.py   # Teste de validação
+│   ├── test_vad_dependency.py    # ✨ NOVO: Teste de robustez VAD
 │   └── test_10_novas_whisper_medium.py  # ✨ NOVO: Teste Whisper medium
 ├── scripts/
 │   ├── reconstruir_rag.py        # Rebuild do vector store
@@ -625,6 +629,17 @@ clf = SmartCallClassifier()  # Vai baixar medium automaticamente
 
 ## 📝 Changelog
 
+### v3.8 (16/02/2026) - Tira-Teima Integrado
+- 🧠 **Tira-Teima Automático**: Integração da lógica de resgate de falsos negativos diretamente no `limpar_padroes_humanos.py`.
+- 🔍 **Relaxamento de Filtros**: Inclusão de saudações curtas ("oi?", "alô?") e análise de caos de overlap como gatilhos para revisão LLM.
+- 🗑️ **Cleanup**: Remoção de scripts obsoletos (`reverify_robots.py`, `force_verify_20225.py`).
+
+### v3.7 (15/02/2026) - Segurança & Performance
+- 🛡️ **Smart Veto**: Keywords humanas no Forense cancelam veto espectral (Salva leads ruins de áudio).
+- 🚀 **Performance**: FFmpeg via Pipes (Memória) no auto-healing.
+- 🔧 **Dependência VAD**: Suporte a `webrtcvad-wheels` (mais compatível).
+- ⚙️ **Optimizations**: Threshold de `centroid_std` ajustado p/ 350 (TTS modernos).
+
 ### v3.3 (08/02/2026)
 - ⚡ **Processamento Paralelo**: Multiprocessing com N-1 workers automáticos
 - 🔧 **Fork Optimization**: Inicialização 3x mais rápida (Linux)
@@ -684,3 +699,13 @@ Para dúvidas ou problemas, consulte:
 **Desenvolvido com ❤️ por Rafael Siqueira**  
 **Licença:** MIT  
 **Última atualização:** 28 de dezembro de 2024
+
+## 📖 Documentação da API (Microserviços)
+
+Para informações detalhadas sobre como usar a API, o Worker e o Cliente Inteligente, consulte o manual dedicado:
+👉 **[Manual da API de Microserviços](plataforma_api/manual_api_microservicos.md)**
+
+Lá você encontrará:
+- Como subir o servidor (API + Redis + Worker).
+- Como usar o `client_api.py` para processamento em lote.
+- Detalhes sobre a arquitetura de microserviços.

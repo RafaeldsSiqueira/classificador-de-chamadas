@@ -1,0 +1,35 @@
+# Ignorar arquivos pesados e desnecessários para o build
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+env/
+venv/
+.venv/
+.git/
+.gitignore
+.dockerignore
+
+# Dados e Logs
+logs/
+*.log
+temp_uploads/
+cache_huggingface/
+cache/
+
+# Áudios (O maior vilão)
+*.wav
+*.mp3
+*.ogg
+*.WAV
+*.MP3
+*.OGG
+gravações para analise/
+audios/
+
+# Outros
+relatorios/
+relatorios_cliente/
+tests/
+docs/

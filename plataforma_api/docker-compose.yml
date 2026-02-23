@@ -1,0 +1,75 @@
+version: '3.8'
+
+services:
+  # 1. API Gateway (Leve)
+  api:
+    build:
+      context: ../
+      dockerfile: plataforma_api/services/api/Dockerfile.api
+    container_name: call-classifier-api
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./services/api:/app/services/api
+      - ./temp_uploads:/tmp/uploads
+    env_file: ../.env
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - QUEUE_NAME=filas:processamento
+    depends_on:
+      - redis
+
+  # 2. Worker de Processamento (Pesado - GPU Opcional)
+  worker:
+    build:
+      context: ../
+      dockerfile: plataforma_api/services/worker/Dockerfile.worker
+    container_name: call-classifier-worker
+    volumes:
+      - ../src:/app/src
+      - ../scripts:/app/scripts
+      - ../data:/app/data  # Persistência do Banco Vetorial (RAG)
+      - ./temp_uploads:/tmp/uploads
+      # Cache de modelos para evitar download a cada restart
+      - ./cache_huggingface:/root/.cache/huggingface
+    env_file: ../.env
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - QUEUE_NAME=filas:processamento
+      - USE_GPU=false # Mude para true se tiver GPU Nvidia configurada
+    depends_on:
+      - redis
+
+  # 4. Frontend (Streamlit Dashboard)
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: call-classifier-frontend
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./frontend:/app/frontend
+      - ../scripts:/app/scripts
+      - ../src:/app/src
+      - ../data:/app/data
+      - ../relatorios_cliente:/app/relatorios
+      - ../.env:/app/.env
+    env_file: ../.env
+    environment:
+      - API_URL=http://api:8000
+      - PYTHONPATH=/app
+      - STREAMLIT_THEME_BASE=dark
+      - STREAMLIT_THEME_PRIMARY_COLOR=#9370DB
+      - STREAMLIT_THEME_TEXT_COLOR=#FFFFFF
+    depends_on:
+      - api
+
+  # 3. Message Broker
+  redis:
+    image: redis:alpine
+    container_name: call-classifier-redis
+    ports:
+      - "6379:6379"

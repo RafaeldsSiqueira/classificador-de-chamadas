@@ -60,7 +60,7 @@ class SmartCallClassifier(CallClassifier):
                 # SDK v1+ Client
                 self.client = genai.Client(api_key=self.api_key)
                 # Modelo definido na chamada (stateless)
-                self.model_name = "gemini-2.5-flash-lite" 
+                self.model_name = "gemini-1.5-pro" 
                 self.llm_enabled = True
                 print(f"✅ Modo Inteligente (LLM) Ativado! Modelo Backup: {self.model_name}")
             except Exception as e:
@@ -132,7 +132,7 @@ CATEGORIAS DISPONÍVEIS:
 3. HUMANO - Interação humana real com diálogo
 4. FALHA_SINAL - Queda imediata (<3s) ou áudio corrompido
 5. CLIENTE_MUDO - Silêncio de 3-9s sem fala detectada
-6. LINHA_PRESA - Silêncio prolongado >9s indicando problema técnico
+6. LIGACAO_MUDA - Silêncio prolongado >9s ou ruído sem fala
 7. OUTRO - Caso não categorizado ou ambíguo
 
 INSTRUÇÕES:
@@ -188,10 +188,91 @@ Responda APENAS em JSON válido:
             return json.dumps({"categoria": "OUTRO", "razao": "Falha APIs (Gemini Off)", "confianca": "BAIXA"})
 
     # Sobrescrevemos o método classify para injetar a inteligência no final
+    # Sobrescrevemos o método classify para injetar a inteligência no final
     def classify(self, file_path):
         # 1. Roda toda a lógica original (Silêncio, Beep, Transcrição Básica)
         result = super().classify(file_path)
         
+        # ---------------------------------------------------
+        # NOVO: Filtro Forense Universal (Executa IMEDIATAMENTE após base)
+        # O objetivo é impedir que RAG ou Regras aceitem cegamente humanos.
+        # ---------------------------------------------------
+        forensic_veto = False
+        # Só roda forense se tiver duração mínima (10s)
+        # CORREÇÃO: A chave no dicionário é "duracao" (pt-br), não "duration"
+        duration = result.get('duracao', 0)
+        
+        if duration >= 10.0:
+            # Garante que o diarizador está carregado (Lazy Loading)
+            if self.diarizer is None:
+                try:
+                    from src.diarization import SpeakerDiarizer
+                    self.diarizer = SpeakerDiarizer()
+                    self.diarizer.load_model()
+                except Exception as e:
+                    print(f"   ⚠️ Falha ao carregar diarizador para análise universal: {e}")
+
+            if self.diarizer:
+                print(f"   🔍 Iniciando Análise Forense Universal ({duration:.1f}s)...")
+                
+                # Recupera dados espectrais se já rolou
+                spectral = result.get("spectral_features", {})
+                if not spectral and hasattr(self, 'analyze_spectral_features'):
+                     try:
+                         from src.forensic_analyzer import analyze_spectral_features
+                         spectral = analyze_spectral_features(file_path)
+                     except: 
+                         spectral = {}
+
+                # Roda Diarização
+                try:
+                    diar_result = self.diarizer.process_file(file_path)
+                    num_speakers = diar_result.get("num_speakers", 0)
+                    overlap_ratio = diar_result.get("overlap_ratio", 0.0)
+                    turns = diar_result.get("turns", 0)
+                    is_human_dialogue = diar_result.get("is_likely_human_dialogue", False)
+                    transcricao_lower = result.get("transcricao", "").lower().strip()
+                    
+                    # Importa função de score
+                    from src.forensic_analyzer import compute_forensic_score
+                    
+                    # Calcula Score
+                    score, details = compute_forensic_score(
+                        overlap_ratio=overlap_ratio, 
+                        turns=turns, 
+                        spectral=spectral, 
+                        num_speakers=num_speakers, 
+                        transcricao=transcricao_lower,
+                        is_likely_human_dialogue=is_human_dialogue
+                    )
+                    
+                    print(f"   📊 Score Forense: {score:.2f} | Falantes: {num_speakers} | Overlap: {overlap_ratio:.1%}")
+                    
+                    # Armazena metadados
+                    result["forensic_score"] = score
+                    result["forensic_details"] = "; ".join(details)
+                    result["num_speakers"] = num_speakers
+                    result["overlap_ratio"] = overlap_ratio
+                    
+                    # LÓGICA DE VETO (Score <= -0.15 é Humano ou Incerto)
+                    if score <= -0.15:
+                        print(f"   🛡️ FORENSE VETOU MÁQUINA! Detectado HUMANO/INCERTO (Score {score:.2f}). Forçando LLM.")
+                        forensic_veto = True
+                        result["force_llm"] = True # Força saida para LLM ignorando RAG
+                        result["detalhes"] += f" [VETO FORENSE: Score {score:.2f}]"
+                        
+                        # Cancela vereditos automáticos anteriores
+                        detalhes_upper = result.get("detalhes", "").upper()
+                        if "RAG HIT" in detalhes_upper or "RAG SEMANTIC MATCH" in detalhes_upper:
+                             print(f"   🚫 RAG HIT cancelado pelo Forense.")
+                             result["classificacao"] = "INCERTO (RAG VETADO)"
+                    
+                    elif score >= 0.4:
+                         result["detalhes"] += " [Confirmado Robô pelo Forense]"
+
+                except Exception as e:
+                    print(f"   ⚠️ Erro na análise forense: {e}")
+
         # Categorias que já consideramos finais e não precisam de LLM
         # Verifica de forma case-insensitive (classificação pode estar normalizada em minúsculas)
         classification_upper = result.get("classificacao", "").upper()
@@ -210,7 +291,7 @@ Responda APENAS em JSON válido:
             "PADRAO CONHECIDO",
             "CLIENTE MUDO",
             "FALHA DE SINAL",
-            "LINHA PRESA",
+            "LIGAÇÃO MUDA",
             "DELAY"
         ]
         
@@ -248,6 +329,7 @@ Responda APENAS em JSON válido:
 
         # Regra para evitar falso positivo de HUMANO em URA específica (Feedback da IA Review)
         # "olá se você disser seu nome" -> MÁQUINA
+        # MAS, se tiver veto forense, IGNORAMOS essa regra e deixamos o LLM decidir!
         ura_phrases = [
             "olá se você disser seu nome",
             "ola se voce disser seu nome",
@@ -257,7 +339,7 @@ Responda APENAS em JSON válido:
         ]
         is_ura_falsa = any(phrase in transcricao_lower for phrase in ura_phrases)
 
-        if is_ura_falsa:
+        if is_ura_falsa and not forensic_veto:
              print(f"   ⚠️ CORREÇÃO: Padrão URA 'Disser seu nome' detectado. Forçando MÁQUINA.")
              result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
              result["detalhes"] += " [Auto-Correction: URA 'Disser seu nome' conhecida]"
@@ -265,13 +347,15 @@ Responda APENAS em JSON válido:
 
         # Regra solicitada: "beleza" -> MÁQUINA
         # Geralmente é um bot que fala "Beleza" e desliga ou espera interação.
-        # Para evitar falsos positivos em diálogos reais ("Tudo beleza?"),
-        # vamos restringir a frases curtas ou exatas.
-        clean_text = transcricao_lower.replace(".", "").replace(",", "").replace("!", "").strip()
-        if clean_text == "beleza" or clean_text == "beleza hoje" or clean_text == "beleza pura":
-             print(f"   ⚠️ CORREÇÃO: Padrão 'Beleza' detectado. Forçando MÁQUINA.")
+        # "amor" -> Alucinação comum do Whisper em ruído (Adicionado em 18/02/26)
+        clean_text = transcricao_lower.replace(".", "").replace(",", "").replace("!", "").replace("?", "").strip()
+        
+        machine_hallucinations = ["beleza", "beleza hoje", "beleza pura", "amor", "amor amor"]
+        
+        if clean_text in machine_hallucinations and not forensic_veto:
+             print(f"   ⚠️ CORREÇÃO: Alucinação/Bot '{clean_text}' detectado. Forçando MÁQUINA.")
              result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
-             result["detalhes"] += " [Auto-Correction: Bot 'Beleza' identificado]"
+             result["detalhes"] += f" [Auto-Correction: Padrão '{clean_text}' conhecido]"
              return self.normalize_result(result)
 
 
@@ -296,70 +380,66 @@ Responda APENAS em JSON válido:
         # NOVO: Verifica se há flag force_llm (edge cases que DEVEM passar pelo LLM)
         force_llm = result.get("force_llm", False)
         
-        # ---------------------------------------------------
-        # INTEGRAÇÃO FORENSE (Distinção Avançada Humano vs Robô)
-        # ---------------------------------------------------
-        forensic_context = None
-        # Executa se: Forense Disponível E (Forçado OU é Humano preliminar)
-        if self.forensic_enabled and (force_llm or "HUMANO" in classification_upper):
-            print(f"   🕵️‍♂️ Iniciando Análise Forense Avançada...")
+        
+        # (Bloco Forense Duplicado - Removido lógica redundante)
+        if False:
+            print(f"   🔍 Iniciando Análise Forense Universal ({duration:.1f}s)...")
+            
+            # Recupera dados espectrais se já rolou
+            spectral = result.get("spectral_features", {})
+            if not spectral and hasattr(self, 'analyze_spectral_features'):
+                 # Fallback se não veio do super
+                 try:
+                     from src.forensic_analyzer import analyze_spectral_features
+                     spectral = analyze_spectral_features(file_path)
+                 except: 
+                     spectral = {}
+
+            # Roda Diarização
             try:
-                # 1. Inicializar Diarizador (lazy loading)
-                if self.diarizer is None:
-                    self.diarizer = SpeakerDiarizer()
-                    self.diarizer.load_model()
-                
-                # 2. Executar Diarização (com auto-healing de ADPCM)
                 diar_result = self.diarizer.process_file(file_path)
-                
                 num_speakers = diar_result.get("num_speakers", 0)
                 overlap_ratio = diar_result.get("overlap_ratio", 0.0)
                 turns = diar_result.get("turns", 0)
-                is_likely_human = diar_result.get("is_likely_human_dialogue", False)
+                is_human_dialogue = diar_result.get("is_likely_human_dialogue", False)
                 
-                print(f"   📊 Diarização: {num_speakers} falantes, overlap={overlap_ratio:.2%}, turnos={turns}")
+                # Importa função de score
+                from src.forensic_analyzer import compute_forensic_score
                 
-                # 3. Análise Espectral (usa module forense com auto-healing)
-                spectral = analyze_spectral_features(file_path)
-                
-                # 4. Calcular Score Forense (com assinatura correta)
+                # Calcula Score
                 score, details = compute_forensic_score(
-                    overlap_ratio=overlap_ratio,
-                    turns=turns,
-                    spectral=spectral,
-                    num_speakers=num_speakers,
-                    transcricao=result.get("transcricao", ""),
-                    is_likely_human_dialogue=is_likely_human
+                    overlap_ratio=overlap_ratio, 
+                    turns=turns, 
+                    spectral=spectral, 
+                    num_speakers=num_speakers, 
+                    transcricao=transcricao_lower,
+                    is_likely_human_dialogue=is_human_dialogue
                 )
                 
-                verdict = "ROBÔ" if score > 0.4 else ("HUMANO" if score < -0.2 else "INCERTO")
-                print(f"   📊 Score Forense: {score:.2f} ({verdict})")
-                if details:
-                    print(f"   📋 Detalhes: {', '.join(details)}")
+                print(f"   📊 Score Forense: {score:.2f} | Falantes: {num_speakers} | Overlap: {overlap_ratio:.1%}")
                 
-                # Decisão Automática (Curto-Circuito)
-                if score >= 0.4:
-                     print(f"   🤖 Forense confirmou ROBÔ com alta confiança. Classificando diretamente.")
-                     result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
-                     result["detalhes"] += f" [Forense: Robô Score={score:.2f}]"
-                     result["confianca"] = "ALTA"
-                     return self.normalize_result(result)
+                # Armazena metadados para o relatório final
+                result["forensic_score"] = score
+                result["forensic_details"] = "; ".join(details)
+                result["num_speakers"] = num_speakers
+                result["overlap_ratio"] = overlap_ratio
                 
-                elif score <= -0.2:
-                     print(f"   👤 Forense confirmou HUMANO com alta confiança.")
-                     # Segue para LLM passar contexto completo, mas com forte viés humano
-                
-                # Montar contexto forense para o LLM
-                forensic_context = {
-                    "score": score,
-                    "verdict": verdict,
-                    "details": details,
-                    "num_speakers": num_speakers,
-                    "overlap_ratio": overlap_ratio,
-                    "turns": turns,
-                    "spectral": spectral,
-                }
-                
+                # LÓGICA DE VETO
+                # Se o forense diz que é HUMANO (score <= -0.15) ou INCERTO,
+                # nós VETAMOS qualquer decisão automática de RAG ou regra simples.
+                if score <= -0.15:
+                    print(f"   🛡️ FORENSE VETOU MÁQUINA! Detectado HUMANO/INCERTO (Score {score:.2f}). Forçando LLM.")
+                    forensic_veto = True
+                    result["detalhes"] += f" [VETO FORENSE: Score {score:.2f}]"
+                    
+                    # Se tinha dado RAG, avisa que foi cancelado
+                    if "RAG HIT" in detalhes_upper:
+                        print(f"   🚫 RAG HIT cancelado pelo Forense.")
+                        result["classificacao"] = "INCERTO (RAG VETADO)" # Reseta pra forçar análise
+                        
+                elif score >= 0.4:
+                     result["detalhes"] += " [Confirmado Robô pelo Forense]"
+
             except Exception as e:
                 print(f"   ⚠️ Erro na análise forense: {e}")
                 # Continua para o LLM sem dados forenses
@@ -381,6 +461,17 @@ Responda APENAS em JSON válido:
             duration = result.get("duracao", 0.0)
             rms = result.get("rms", 0.0)
             is_beep = result.get("is_beep", False)
+
+            # Reconstrói contexto forense se disponível
+            forensic_context = None
+            if "forensic_score" in result:
+                forensic_context = {
+                    "score": result.get("forensic_score"),
+                    "verdict": "HUMANO/INCERTO" if result.get("forensic_score") <= -0.15 else "ROBÔ",
+                    "num_speakers": result.get("num_speakers", 0),
+                    "overlap_ratio": result.get("overlap_ratio", 0),
+                    "spectral_verdict": result.get("forensic_details", "N/A")
+                }
 
             # Chama LLM com contexto completo
             llm_analysis = self.analyze_with_llm(
@@ -420,7 +511,7 @@ Responda APENAS em JSON válido:
 
                         # Regra 1: Silêncio Longo (>15s) classificado como OUTRO -> LINHA PRESA
                         if dur_val > 15.0:
-                            final_result["categoria"] = "LINHA PRESA / PROBLEMA TÉCNICO"
+                            final_result["categoria"] = "LIGAÇÃO MUDA"
                             final_result["razao"] += " [Auto-Correction: Duração longa sem fala inteligível]"
                         
                         # Regra 2: Beep Fraco (se detectado no base, mas descartado antes) -> MÁQUINA

@@ -101,41 +101,50 @@ python3 scripts/analisar_padroes_rag.py relatorios/resultado_lote.csv
 
 ## 🧹 Scripts de Limpeza e Auditoria
 
-### 4. `limpar_padroes_humanos.py`
+### 4. `limpar_padroes_humanos.py` & `mass_cleanup.py`
 
-**Propósito:** Remove áudios humanos incorretamente classificados como "padrões conhecidos"
+**Propósito:** Remover áudios humanos "infiltrados" nos padrões de robô.
 
-**Quando usar:**
-- Após normalizar padrões conhecidos
-- Quando suspeitar de contaminação humana
-- Antes de rebuild do RAG
-
-**Uso:**
+#### A. `limpar_padroes_humanos.py` (Cirúrgico)
+**Quando usar:** Limpar **uma única pasta** específica que você desconfia.
 ```bash
-# Limpa pasta específica
-python3 scripts/limpar_padroes_humanos.py padrao983
-
-# Limpa múltiplas pastas
-python3 scripts/limpar_padroes_humanos.py padrao114 padrao540 padrao983
-
-# Modo dry-run (simula sem mover)
 python3 scripts/limpar_padroes_humanos.py padrao983 --dry-run
 ```
 
-**Como funciona:**
+#### B. `mass_cleanup.py` (Arrastão - v3.6 🌪️)
+**Quando usar:** Limpar **TODAS** as pastas identificadas como suspeitas na auditoria.
+Este script é mais eficiente pois carrega a Inteligência Artificial uma única vez e processa dezenas de pastas em sequência.
+```bash
+python3 scripts/mass_cleanup.py --dry-run
+```
+
+**Como funciona (Ambos):**
 - Desativa RAG temporariamente
-- Usa **Análise Forense Multi-Camadas** (v3.4 ✨ NOVO)
+- Usa **Análise Forense Multi-Camadas** (v3.6 ✨)
   - Espectro de Frequências (Librosa)
   - Detecção de Overlap/Interrupções (Pyannote Community-1)
   - Score Sintético (-1.0 a +1.0)
-  - LLM Contextual como Tira-Teima
+  - Score Sintético (-1.0 a +1.0)
+  - **Tira-Teima Integrado (v3.8):** Se classificado como Robô mas suspeito (diálogo ou saudação curta), consulta LLM automaticamente.
 - Auto-Healing: Recuperação automática de arquivos ADPCM
 - Move humanos para `quarentena_humanos/`
 - Gera relatório CSV detalhado com scores forenses
 
 **Output:**
 - Áudios movidos para `quarentena_humanos/<nome_pasta>/`
-- CSV: `relatorios/limpeza_padroes_YYYYMMDD_HHMMSS.csv`
+- CSVs individuais em `relatorios/`
+
+---
+
+### 4.1 Nota sobre `src/rag_search.py` vs Scripts
+Você pode ver arquivos em `src/` (como `rag_search.py`, `classifier_llm.py`).
+- **`src/*.py`**: São **PEÇAS DO MOTOR**. Eles não são feitos para você rodar manualmente no dia a dia (embora tenham testes internos). Eles são importados pelos scripts acima.
+- **`scripts/*.py`**: São as **FERRAMENTAS**. É aqui que você dá os comandos.
+
+**Resumo da Hierarquia:**
+1. `mass_cleanup.py` (Gerente) -> Chama...
+2. `limpar_padroes_humanos.py` (Operário) -> Usa...
+3. `src/forensic_analyzer.py` (Especialista) -> Analisa o áudio.
 
 ---
 
@@ -270,20 +279,37 @@ bash scripts/liberar_chaves.sh
 
 ## 📋 Fluxo de Trabalho Recomendado
 
-### Processamento Normal:
+### Processamento Normal (Diário):
 ```bash
 python3 main.py --pasta "novos_audios/" --organize
 # (Gera CSV, Excel e Relatório IA automaticamente)
 # Revisar relatorios/REVIEW_IA_*.md e ajustar se necessário
 ```
 
-### Manutenção RAG:
+### Manutenção RAG Completa (Trimestral):
+**Workflow Completo:** Ver `.agent/workflows/manutencao_rag.md`
+
+**Resumo:**
 ```bash
-1. # Adicionar novos áudios em "Audio de atendimento de padrão conhecido/"
-2. python3 scripts/limpar_padroes_humanos.py <pasta> --dry-run  # Verificar
-3. python3 scripts/limpar_padroes_humanos.py <pasta>            # Executar
-4. python3 scripts/reconstruir_rag.py --audio-dir "Audio..."
-5. # Validar com novo lote de teste
+# 1. Identificar padrões suspeitos
+python3 scripts/auditoria_rag.py
+
+# 2. Limpar em massa (30 pastas identificadas)
+python3 scripts/mass_cleanup.py --dry-run  # Simular primeiro
+python3 scripts/mass_cleanup.py            # Executar
+
+# 3. Reconstruir índice
+python3 scripts/reconstruir_rag.py
+
+# 4. Validar
+python3 main.py --pasta "teste_validacao/" --organize
+```
+
+### Limpeza Manual (Pasta Única):
+```bash
+python3 scripts/limpar_padroes_humanos.py padrao983 --dry-run
+python3 scripts/limpar_padroes_humanos.py padrao983
+python3 scripts/reconstruir_rag.py
 ```
 
 ### Auditoria de Qualidade:

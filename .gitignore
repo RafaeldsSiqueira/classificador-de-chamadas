@@ -53,3 +53,20 @@ Thumbs.db
 quarentena_humanos/
 relatorios/arquivos_classificados_*
 cache/
+
+# HuggingFace model caches (LARGE - never commit)
+cache_huggingface/
+plataforma_api/cache_huggingface/
+**/hub/models--*/
+**/hub/models*/
+**/.cache/
+
+# Build artifacts and temp staging
+build_producao/
+temp_uploads/
+relatorios_cliente/
+*.zip
+
+# WAV audio samples (large binary files)
+*.WAV
+*.MP3

@@ -197,7 +197,7 @@ Seja direto, profissional e orientado a dados. Não invente dados que não estã
     if model:
         try:
             response = model.models.generate_content(
-                model='gemini-2.5-flash-lite',
+                model='gemini-1.5-pro',
                 contents=prompt
             )
             report_content = response.text
@@ -290,7 +290,7 @@ Tom de voz: Analítico, Crítico, Orientado a Resultados. Use tabelas onde poss�
     if model:
         try:
             response = model.models.generate_content(
-                model='gemini-2.5-flash-lite',
+                model='gemini-1.5-pro',
                 contents=prompt
             )
             report_content = response.text

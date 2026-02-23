@@ -1,11 +1,11 @@
 # Especificação Técnica: Módulo Forense de Análise de Áudio 🕵️‍♂️
 
-**Versão:** 1.0
-**Data:** 14/02/2026
+**Versão:** 1.1 (Universal)
+**Data:** 15/02/2026
 **Autor:** Antigravity (Google Deepmind)
 
 ## 1. Visão Geral
-O Módulo Forense tem como objetivo distinguir com alta precisão chamadas atendidas por **Humanos** de chamadas atendidas por **Robôs (URAs/Caixas Postais)**, superando as limitações da detecção baseada apenas em contagem de falantes ou detecção de silêncio.
+O Módulo Forense (agora **Universal**) atua como a primeira linha de defesa para qualquer áudio acima de 10 segundos. Seu objetivo é **VETAR** classificações automáticas de robô caso detecte características humanas inegáveis (ex: diálogo, interrupções, espectro rico), garantindo que o RAG ou regras simples não descartem leads valiosos.
 
 ## 2. Arquitetura em 6 Camadas
 O sistema utiliza uma abordagem de "Score Sintético" acumulativo, onde múltiplas evidências são somadas para formar um veredicto. Nenhuma métrica isolada tem poder de veto absoluto.
@@ -33,8 +33,8 @@ Wrapper robusto sobre o `pyannote.audio`.
     - **Auto-Healing (ADPCM):** Detecta falhas de leitura ("seek error") em arquivos comprimidos e converte automaticamente para PCM WAV usando `ffmpeg` em tempo de execução.
     - **Overlap Inteligente:** Calcula taxa de sobreposição baseada no tempo de fala efetivo, não na duração total.
 
-### 3.3 `scripts/limpar_padroes_humanos.py`
-Script de execução em lote.
+### 3.3 `scripts/limpar_padroes_humanos.py` & `mass_cleanup.py`
+Scripts de execução em lote.
 - **Funcionalidades:**
     - Processamento de pastas recursivo.
     - Integração com `ForensicAnalyzer`.
@@ -55,13 +55,32 @@ Script de execução em lote.
 - `faster-whisper`
 - `ffmpeg` (Sistema Operacional)
 
-## 5. Fluxo de Decisão (Score System)
+## 5. Fluxo de Decisão e Veto (v3.7 - Smart Veto)
 
-O score varia tipicamente de -1.0 (Humano Puro) a +1.0 (Robô Puro).
+A lógica prioriza a detecção humana, com mecanismos de segurança contra falsos negativos em robôs:
 
-- **Score ≤ -0.2**: Classificado como **HUMANO**.
-- **Score ≥ 0.4**: Classificado como **ROBÔ**.
-- **Entre -0.2 e 0.4**: Zona de Incerteza -> Aciona **LLM Forense**.
+1.  **Pré-Análise:** Todo áudio > 10s passa pelo Forense *antes* do RAG.
+2.  **Mecanismo de Veto (Forensic Veto):**
+    - Se **Score ≤ -0.15**: O sistema aciona o **VETO FORENSE** (Humano).
+    - **Smart Veto Cancellation (Novo):**
+        - Se o áudio tem características espectrais de Robô ("Baixa Variância Tonal"), o sistema tentaria vetar.
+        - **PORÉM**, se forem detectadas **Keywords Humanas** ("quem fala", "alô", "quitar", "cpf"), esse veto espectral é **CANCELADO**.
+        - Isso impede que humanos gravados com baixa qualidade (codec ruim) sejam classificados como robôs.
+    - **Efeito do Veto Ativo:**
+        - Ignora Match do RAG.
+        - Força envio para LLM com alerta "SUSPEITA DE HUMANO".
+
+3.  **LLM com Dossiê:** O LLM recebe a transcrição + dados forenses + aviso de veto para decisão final.
+
+### Scores de Referência:
+- **Score ≤ -0.20**: HUMANO (Gatilho de Veto).
+- **Score ≥ 0.40**: ROBÔ (Confirmação).
+- **Entre -0.20 e 0.40**: Zona Neutra (Decisão via LLM).
+
+## 6. Otimizações de Performance (v3.7)
+1. **FFmpeg Pipes:** Conversão de áudio via memória (stdout), eliminando I/O de disco para arquivos ADPCM.
+2. **Robustez:** Proteção contra transcrições nulas.
+3. **Thresholds:** `centroid_std` ajustado para **350** (era 250) para detectar TTS neurais modernos.
 
 ## 6. Recuperação de Falhas (Resumo)
 1. **Arquivo Curto (<10s):** Ignorado (Warning).

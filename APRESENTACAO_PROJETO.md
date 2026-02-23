@@ -25,13 +25,18 @@ O **Classificador de Chamadas Inteligente** é uma solução proprietária de al
 └────────────────────┬────────────────────────────────────────┘
                      │
 ┌────────────────────▼────────────────────────────────────────┐
-│ 5. BUSCA SEMÂNTICA (NEURAL RAG)                            │
+│ 5. FILTRO FORENSE UNIVERSAL (v3.6)                         │
+│    • Espectro + Diarização (Veto de Humanos)               │
+└────────────────────┬────────────────────────────────────────┘
+                     │
+┌────────────────────▼────────────────────────────────────────┐
+│ 6. BUSCA SEMÂNTICA (NEURAL RAG)                            │
 │    • Rede Neural Transformer (all-MiniLM-L6-v2)            │
 │    • Comparação Vetorial (Milossegundos)                   │
 └────────────────────┬────────────────────────────────────────┘
                      │
 ┌────────────────────▼────────────────────────────────────────┐
-│ 6. ANÁLISE CONTEXTUAL COM LLM (Gemini/Groq)                │
+│ 7. ANÁLISE CONTEXTUAL COM LLM (Gemini/Groq)                │
 │    • Inteligência Final para casos complexos               │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -69,12 +74,15 @@ A grande inovação deste projeto é a arquitetura de decisão em camadas, proje
     *   *RMS Baixo sem voz*: **Cliente Mudo** (Linha aberta, ninguém fala).
 3.  **Detecção Espectral (FFT)**: Identifica "Bips" de caixa postal e tons de máquina em 425Hz/480Hz.
 4.  **Transcrição Otimizada (Whisper Medium)**: Modelo de 769M de parâmetros, 50% mais preciso que o padrão de mercado.
-5.  **Busca Semântica (RAG)**:
+5.  **Filtro Forense Universal (v3.6)**: 
+    *   Inversa a lógica tradicional: Primeiro verifica se é humano (Diarização/Espectro).
+    *   **Poder de Veto:** Se detectar características humanas, bloqueia automaticamente qualquer classificação de robô subsequente.
+6.  **Busca Semântica (RAG)**:
     *   Compara o áudio com milhares de assinaturas conhecidas.
     *   **Near-Miss Logic**: Se o score for inconclusivo (0.45-0.61), marca para checagem dupla.
-6.  **Validação Cruzada**: Verifica keywords obrigatórias (ex: "operadora", "recado") para evitar falsos positivos do RAG.
-7.  **Análise de Operadoras**: Dicionário com 60+ padrões de operadoras (Vivo, Claro, Tim, Oi).
-8.  **LLM Contextual (Gemini/Llama3)**: A última linha de defesa. Analisa a intenção real ("O cliente está ironizando?", "É um robô ou um humano imitando robô?").
+7.  **Validação Cruzada**: Verifica keywords obrigatórias (ex: "operadora", "recado") para evitar falsos positivos do RAG.
+8.  **Análise de Operadoras**: Dicionário com 60+ padrões de operadoras (Vivo, Claro, Tim, Oi).
+9.  **LLM Contextual (Gemini/Llama3)**: A última linha de defesa. Analisa a intenção real ("O cliente está ironizando?", "É um robô ou um humano imitando robô?").
 
 ---
 

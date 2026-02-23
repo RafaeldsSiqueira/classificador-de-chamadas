@@ -1,3 +1,4 @@
+import sys
 import librosa
 import numpy as np
 from faster_whisper import WhisperModel
@@ -391,39 +392,49 @@ class CallClassifier:
         return False, 0.0
 
     def transcribe(self, file_path, use_vad=True):
-        import webrtcvad
-        
+        # Tenta importar webrtcvad-wheels (binários pré-compilados) ou webrtcvad padrão
+        # Se falhar, segue sem VAD (apenas Whisper)
+        vad_available = False
         try:
-            # 0. VAD Check (Otimização)
-            vad = webrtcvad.Vad(2) # 2 = Agressivo
-            
-            cmd = [
-                "ffmpeg", "-nostdin", "-i", file_path, 
-                "-f", "s16le", "-ac", "1", "-ar", "16000", "-"
-            ]
-            raw_audio = subprocess.check_output(cmd, stderr=subprocess.DEVNULL)
-            
-            # Frames de 30ms @ 16kHz = 960 bytes
-            frame_size = 960
-            offset = 0
-            voiced_frames = 0
-            total_frames = 0
-            
-            while offset + frame_size < len(raw_audio):
-                frame = raw_audio[offset:offset+frame_size]
-                if vad.is_speech(frame, 16000):
-                    voiced_frames += 1
-                total_frames += 1
-                offset += frame_size
+            import webrtcvad
+            vad_available = True
+        except ImportError:
+            # print("⚠️ webrtcvad não encontrado. Rodando apenas com Whisper.")
+            pass
+        
+        if use_vad and vad_available:
+            try:
+                # 0. VAD Check (Otimização)
+                vad = webrtcvad.Vad(2) # 2 = Agressivo
                 
-            if total_frames > 10:
-                ratio = voiced_frames / total_frames
-                if ratio < 0.005: # < 0.5% de voz
-                    # print(f"DEBUG VAD: Sem voz detec ({ratio:.1%}), mas SEGUINDO para Whisper (Rescue Mode).")
-                    # return ""  <-- DESABILITADO PARA RESGATE DE VOICEMAIL BAIXO
-                    pass
-        except Exception:
-            pass # Falha silenciosa no VAD, segue pro Whisper normal
+                cmd = [
+                    "ffmpeg", "-nostdin", "-i", file_path, 
+                    "-f", "s16le", "-ac", "1", "-ar", "16000", "-"
+                ]
+                raw_audio = subprocess.check_output(cmd, stderr=subprocess.DEVNULL)
+                
+                # Frames de 30ms @ 16kHz = 960 bytes
+                frame_size = 960
+                offset = 0
+                voiced_frames = 0
+                total_frames = 0
+                
+                while offset + frame_size < len(raw_audio):
+                    frame = raw_audio[offset:offset+frame_size]
+                    if vad.is_speech(frame, 16000):
+                        voiced_frames += 1
+                    total_frames += 1
+                    offset += frame_size
+                    
+                if total_frames > 10:
+                    ratio = voiced_frames / total_frames
+                    if ratio < 0.005: # < 0.5% de voz
+                        # print(f"DEBUG VAD: Sem voz detec ({ratio:.1%}), mas SEGUINDO para Whisper (Rescue Mode).")
+                        # Em vez de retornar "", deixamos passar (pass).
+                        # O filtro de alucinações (is_hallucination) vai segurar se for lixo.
+                        pass
+            except Exception:
+                pass # Falha silenciosa no VAD, segue pro Whisper normal
 
         # MELHORIA v3.2: Parâmetros otimizados para large-v3-turbo
         # - Removido initial_prompt (estava sendo transcrito literalmente!)
@@ -556,7 +567,9 @@ class CallClassifier:
                  result["origem_conhecida"] = False
                  result["candidato_rag"] = True
             elif duration >= 9.5:
-                 result["classificacao"] = "LINHA PRESA / PROBLEMA TÉCNICO"
+                 # Antes: "LINHA PRESA / PROBLEMA TÉCNICO"
+                 # Agora: "LIGAÇÃO MUDA" (Solicitado pelo usuário)
+                 result["classificacao"] = "LIGAÇÃO MUDA"
                  result["metodo"] = "Heurística"
                  result["origem_conhecida"] = False
                  result["candidato_rag"] = True
@@ -799,6 +812,18 @@ class CallClassifier:
 
         # 4. Analisar conteúdo textual
         
+        # 4.0 Validação Rápida de Padrões de Operadora (String Match) - v3.2
+        # Mais rápido que RAG e mais preciso que heurísticas simples
+        tipo_padrao_op, class_padrao_op = detectar_padrao_operadora(text)
+        if tipo_padrao_op:
+             print(f"   ☎️  Padrão Operadora Detectado: {tipo_padrao_op}")
+             result["classificacao"] = class_padrao_op
+             result["metodo"] = f"Padrão Operadora ({tipo_padrao_op})"
+             result["origem_conhecida"] = True
+             result["candidato_rag"] = False
+             result["detalhes"] = f"Padrão Operadora: {tipo_padrao_op}"
+             return self.normalize_result(result)
+
         # 4.1 Verificar Padrões Conhecidos (Prioridade MÁXIMA)
         
         # BUSCA SEMÂNTICA (RAG - COM VALIDAÇÃO CRUZADA)
@@ -1189,9 +1214,8 @@ class CallClassifier:
 
         print(f"Iniciando processamento de {len(files)} arquivos...")
         
-        for f in files:
-            res = self.classify(f)
-            results.append(res)
+        # Loop de processamento removido (era redundante)
+
 
         # Garante que o diretório de saída existe
         output_dir = os.path.dirname(output_csv)
