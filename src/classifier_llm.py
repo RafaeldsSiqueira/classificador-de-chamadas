@@ -187,6 +187,8 @@ Responda APENAS em JSON válido:
                 
             return json.dumps({"categoria": "OUTRO", "razao": "Falha APIs (Gemini Off)", "confianca": "BAIXA"})
 
+
+
     # Sobrescrevemos o método classify para injetar a inteligência no final
     # Sobrescrevemos o método classify para injetar a inteligência no final
     def classify(self, file_path):
@@ -509,10 +511,18 @@ Responda APENAS em JSON válido:
                         # Usa campo explícito (sem parsing)
                         dur_val = result.get("duracao", 0.0)
 
-                        # Regra 1: Silêncio Longo (>15s) classificado como OUTRO -> LINHA PRESA
-                        if dur_val > 15.0:
+                        # PRIORIDADE: Se a transcrição tem conteúdo significativo, é HUMANO
+                        # (Protege contra misclassificação quando LLM falha por API off/timeout)
+                        palavras_transcricao = len(result.get("transcricao", "").split())
+                        if palavras_transcricao > 8:
+                            final_result["categoria"] = "ATENDIMENTO HUMANO"
+                            final_result["razao"] += f" [Auto-Correction: Transcrição com {palavras_transcricao} palavras detectada — LLM falhou mas Whisper transcreveu]"
+                            print(f"   🛡️ CORREÇÃO: LLM retornou OUTRO mas transcrição tem {palavras_transcricao} palavras → ATENDIMENTO HUMANO")
+                        # Regra 2: Silêncio Longo (>15s) e sem transcrição → LIGAÇÃO MUDA
+                        elif dur_val > 15.0:
                             final_result["categoria"] = "LIGAÇÃO MUDA"
                             final_result["razao"] += " [Auto-Correction: Duração longa sem fala inteligível]"
+
                         
                         # Regra 2: Beep Fraco (se detectado no base, mas descartado antes) -> MÁQUINA
                         # Recupera se houve beep fraco nos detalhes originais
