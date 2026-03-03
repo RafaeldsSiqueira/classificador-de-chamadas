@@ -511,13 +511,28 @@ Responda APENAS em JSON válido:
                         # Usa campo explícito (sem parsing)
                         dur_val = result.get("duracao", 0.0)
 
-                        # PRIORIDADE: Se a transcrição tem conteúdo significativo, é HUMANO
-                        # (Protege contra misclassificação quando LLM falha por API off/timeout)
+                        # PRIORIDADE: Verifica se há sinais de HUMANO (transcrição + diarização)
+                        # Sem verificação por diarização, uma URA longa seria classificada como humano.
                         palavras_transcricao = len(result.get("transcricao", "").split())
-                        if palavras_transcricao > 8:
+                        trocas = result.get("trocas_turno", 0)
+                        num_speakers = result.get("num_speakers", 0)
+                        transcricao_lower = result.get("transcricao", "").lower()
+
+                        # Palavras que URA raramente usa, mas humano usa em conversação real
+                        keywords_humano = [
+                            "pode falar", "quem fala", "com quem fala", "tô aqui", "to aqui",
+                            "sim senhor", "sim senhora", "vou pagar", "já paguei", "não consigo",
+                            "me chama", "qual é", "é o rafael", "tudo bem", "obrigado",
+                            "pode sim", "tá bom", "ta bom", "tá certo", "ta certo"
+                        ]
+                        tem_conversa_humana = any(k in transcricao_lower for k in keywords_humano)
+
+                        # Condição: transcrição longa E (diálogo real OU palavras humanas OU múltiplos falantes)
+                        if palavras_transcricao > 8 and (trocas > 0 or num_speakers >= 2 or tem_conversa_humana):
                             final_result["categoria"] = "ATENDIMENTO HUMANO"
-                            final_result["razao"] += f" [Auto-Correction: Transcrição com {palavras_transcricao} palavras detectada — LLM falhou mas Whisper transcreveu]"
-                            print(f"   🛡️ CORREÇÃO: LLM retornou OUTRO mas transcrição tem {palavras_transcricao} palavras → ATENDIMENTO HUMANO")
+                            final_result["razao"] += f" [Auto-Correction: Transcrição ({palavras_transcricao}p) + sinais humanos (trocas:{trocas}, falantes:{num_speakers}) — LLM indisponível]"
+                            print(f"   🛡️ CORREÇÃO: LLM retornou OUTRO mas sinais apontam HUMANO → ATENDIMENTO HUMANO")
+
                         # Regra 2: Silêncio Longo (>15s) e sem transcrição → LIGAÇÃO MUDA
                         elif dur_val > 15.0:
                             final_result["categoria"] = "LIGAÇÃO MUDA"
