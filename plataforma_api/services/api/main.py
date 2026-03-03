@@ -183,12 +183,13 @@ async def classify_audio(file: UploadFile = File(...)):
             "message": f"Erro ao conectar no Redis: {str(e)}"
         }
 
-    return {
+    return JSONResponse(status_code=202, content={
         "job_id": job_id,
         "status": "queued",
         "estimated_time": 30,
-        "message": "Áudio enviado para fila de processamento."
-    }
+        "message": "Áudio enviado para fila de processamento.",
+        "error": None
+    })
 
 
 @app.get("/v1/jobs/{job_id}", tags=["Classificação"],

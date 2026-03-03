@@ -285,7 +285,7 @@ def show_upload():
                         files = {"file": (f.name, f.getvalue(), f.type or "audio/wav")}
                         response = requests.post(f"{API_URL}/v1/classify", files=files, headers=api_headers(), timeout=30)
                         
-                        if response.status_code == 202:
+                        if response.status_code in (200, 202):
                             sucesso += 1
                         else:
                             erros += 1
