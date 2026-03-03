@@ -17,7 +17,7 @@ def test_key(key_name):
     try:
         client = genai.Client(api_key=api_key)
         response = client.models.generate_content(
-            model='gemini-2.0-flash',
+            model='gemini-2.5-flash',
             contents='Teste de conexão.'
         )
         print(f"✅ {key_name}: Funcionando! (Resposta: {response.text.strip()})")

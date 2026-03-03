@@ -60,9 +60,9 @@ class SmartCallClassifier(CallClassifier):
                 # SDK v1+ Client
                 self.client = genai.Client(api_key=self.api_key)
                 # Modelo definido na chamada (stateless)
-                self.model_name = "gemini-1.5-pro" 
+                self.model_name = "gemini-2.5-flash"  # Atualizado: 2.0-flash descontinuado em jun/2026
                 self.llm_enabled = True
-                print(f"✅ Modo Inteligente (LLM) Ativado! Modelo Backup: {self.model_name}")
+                print(f"✅ Modo Inteligente (LLM) Ativado! Modelo: {self.model_name}")
             except Exception as e:
                 print(f"❌ Erro ao inicializar client Gemini: {e}")
                 self.llm_enabled = False
@@ -551,7 +551,7 @@ Responda APENAS em JSON válido:
                     
                     # CORREÇÃO DA COLUNA METODO:
                     # Se usar Groq First, marca Groq. Se não, marca Gemini/IA Genérica.
-                    provider_name = "Groq (Llama 3)" if (self.use_groq_first and self.groq_api_key) else "Gemini Flash"
+                    provider_name = "Groq (Llama 3)" if (self.use_groq_first and self.groq_api_key) else "Gemini 2.5 Flash"
                     result["metodo"] = f"Inteligência Artificial ({provider_name})"
                     
                     # Normaliza para os 5 padrões canônicos

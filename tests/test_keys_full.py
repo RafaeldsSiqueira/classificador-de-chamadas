@@ -42,13 +42,12 @@ for name, key in keys:
             print(f"     ⚠️ Aviso ao listar modelos: {e}")
 
         # 2. Testa geração com modelo padrão
-        model_name = 'gemini-2.0-flash'
-        print(f"  ⚡ Tentando gerar com '{model_name}': ", end="")
+        print(f"  ⚡ Tentando gerar com 'gemini-2.5-flash': ", end="")
         start_time = time.time()
         
         try:
             response = client.models.generate_content(
-                model=model_name,
+                model='gemini-2.5-flash',
                 contents='Responda apenas com a palavra "OK".'
             )
             
