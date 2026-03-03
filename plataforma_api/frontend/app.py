@@ -268,6 +268,7 @@ def show_upload():
     
     with tab1:
         st.markdown("##### Envio para Classificação em Lote")
+        st.caption("💡 **Dica:** Selecione múltiplos arquivos de uma vez com Ctrl+A no seletor de arquivos.")
         uploaded_files = st.file_uploader("Arraste seus áudios (.wav, .mp3)", accept_multiple_files=True)
         
         if st.button("Iniciar Processamento", type="primary"):
@@ -308,8 +309,20 @@ def show_upload():
                 st.warning("Por favor, selecione pelo menos um arquivo de áudio primeiro.")
 
     with tab2:
-        st.info("Conecte ao Redis para ver a fila real.")
-        st.metric("Fila de Processamento", "Verifique os logs do Docker", "Ativo")
+        st.markdown("##### Status da Fila Redis")
+        try:
+            import redis as redis_lib
+            r = redis_lib.Redis(host=os.getenv("REDIS_HOST", "redis"), port=int(os.getenv("REDIS_PORT", 6379)), db=0)
+            fila_len = r.llen(os.getenv("QUEUE_NAME", "filas:processamento"))
+            st.metric("Jobs na Fila", fila_len, help="Número de áudios aguardando processamento")
+            if fila_len == 0:
+                st.success("✅ Fila vazia — Worker em standby.")
+            else:
+                st.info(f"⏳ {fila_len} áudio(s) sendo processados pelo Worker.")
+        except Exception as e:
+            st.info("Conecte ao Redis para ver a fila real.")
+            st.metric("Fila de Processamento", "Verifique os logs do Docker", "Ativo")
+
 
 def show_audit():
     st.title("🎧 Auditoria & Player")
