@@ -392,13 +392,13 @@ API recebe áudio → Redis enfileira → worker_redis.py processa → Redis sal
 
 **Uso:**
 ```bash
-# Teste com 50 áudios simultâneos
-python3 scripts/stress_test.py --audio audio.wav --n 50 --url http://localhost:8000
+# Teste com múltiplos arquivos de uma pasta usando 5 conexões simultâneas (máximo 50 requisições)
+python3 scripts/stress_test.py --input /caminho/para/pasta_audios --users 5 --requests 50 --url http://localhost:8000
 
 # Teste com autenticação
-python3 scripts/stress_test.py --audio audio.wav --n 100 \
+python3 scripts/stress_test.py --input /caminho/para/pasta_audios --users 10 --requests 100 \
     --url http://IP_SERVIDOR:8000 \
-    --key cct-api-bc777078e8eb1e43704a6a2000ac44cf
+    --api-key cct-api-bc777078e8eb1e43704a6a2000ac44cf
 ```
 
 **Output:**
