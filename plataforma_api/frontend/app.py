@@ -173,6 +173,33 @@ def show_dashboard():
     
     st.markdown("---")
     
+    with st.expander("🛠️ Ferramentas Administrativas (Avançado)"):
+        st.caption("Use estas opções para resetar o ambiente de testes ou limpar a fila de processamento atual.")
+        col_btn1, col_btn2 = st.columns(2)
+        with col_btn1:
+            if st.button("🗑️ Zerar Gráficos e Registros (Dashboard + Auditoria)", type="secondary", use_container_width=True):
+                try:
+                    res = requests.delete(f"{API_URL}/v1/admin/records", timeout=10)
+                    if res.status_code == 200:
+                        st.success("Registros apagados com sucesso! Atualize a página.")
+                    else:
+                        st.error(f"Erro: {res.text}")
+                except Exception as e:
+                    st.error(f"Falha de conexão: {e}")
+        
+        with col_btn2:
+            if st.button("🛑 Parar Processamento (Esvaziar fila)", type="secondary", use_container_width=True):
+                try:
+                    res = requests.delete(f"{API_URL}/v1/admin/queue", timeout=10)
+                    if res.status_code == 200:
+                        st.success(res.json().get("message", "Fila esvaziada!"))
+                    else:
+                        st.error(f"Erro: {res.text}")
+                except Exception as e:
+                    st.error(f"Falha de conexão: {e}")
+    
+    st.markdown("---")
+    
     # 2. Charts Area
     c1, c2 = st.columns(2)
     
@@ -264,7 +291,7 @@ def show_dashboard():
 def show_upload():
     st.title("🚀 Central de Processamento")
     
-    tab1, tab2 = st.tabs(["📁 Upload de Arquivos", "⚙️ Status da Fila"])
+    tab1, tab2, tab3 = st.tabs(["📁 Upload de Arquivos", "⚙️ Status da Fila", "📂 Pasta no Servidor"])
     
     with tab1:
         st.markdown("##### Envio para Classificação em Lote")
@@ -322,6 +349,52 @@ def show_upload():
         except Exception as e:
             st.info("Conecte ao Redis para ver a fila real.")
             st.metric("Fila de Processamento", "Verifique os logs do Docker", "Ativo")
+
+    with tab3:
+        st.markdown("##### Processar Pasta Local (Servidor)")
+        st.warning("⚠️ O caminho da pasta fornecido abaixo deve ser acessível pelo container Docker do Frontend.")
+        folder_path = st.text_input("Caminho absoluto da pasta montada no container:", "/app/gravações_para_analise/teste_humano")
+        if st.button("Processar Pasta Inteira", type="primary"):
+            if not folder_path or not os.path.isdir(folder_path):
+                st.error("Por favor, informe um caminho de pasta válido no servidor.")
+            else:
+                audio_files = [f for f in os.listdir(folder_path) if f.lower().endswith(('.wav', '.mp3'))]
+                if not audio_files:
+                    st.warning("Nenhum arquivo .wav ou .mp3 encontrado na pasta.")
+                else:
+                    st.info(f"Encontrados {len(audio_files)} arquivos. Iniciando envio para a fila...")
+                    progress = st.progress(0)
+                    status = st.empty()
+                    sucesso = 0
+                    erros = 0
+                    
+                    for i, filename in enumerate(audio_files):
+                        filepath = os.path.join(folder_path, filename)
+                        status.caption(f"Enviando: `{filename}`")
+                        
+                        try:
+                            with open(filepath, "rb") as f:
+                                files = {"file": (filename, f, "audio/wav")}
+                                response = requests.post(f"{API_URL}/v1/classify", files=files, headers=api_headers(), timeout=30)
+                                if response.status_code in (200, 202):
+                                    sucesso += 1
+                                else:
+                                    erros += 1
+                                    st.error(f"Erro ao enviar {filename}: {response.text}")
+                        except Exception as e:
+                            erros += 1
+                            st.error(f"Falha de conexão: {str(e)}")
+                            
+                        progress.progress((i+1)/len(audio_files))
+                        
+                    if erros == 0:
+                        st.success(f"✅ {sucesso} arquivos da pasta enviados para a fila!")
+                    else:
+                        st.warning(f"⚠️ {sucesso} enviados, {erros} falharam.")
+                        
+                    time.sleep(3)
+                    status.empty()
+                    progress.empty()
 
 
 def show_audit():

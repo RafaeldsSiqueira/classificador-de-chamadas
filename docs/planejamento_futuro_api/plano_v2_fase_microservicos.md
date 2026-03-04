@@ -69,6 +69,22 @@ A aplicação será dividida em serviços especializados para permitir escalabil
     *   Armazenamento dos arquivos de áudio brutos.
     *   A API recebe o upload -> Salva no Storage -> Worker baixa do Storage.
 
+### 2.1 Concorrência: Script Local vs Escalabilidade K8s (Como funciona o Paralelismo?)
+
+Uma das principais dúvidas na transição é: *"Como o processamento paralelo funciona agora comparado ao `processamento_lote.py` antigo?"*
+
+**Arquitetura Antiga (Script Local - `processamento_lote.py`)**:
+*   **Paralelismo Interno (Threads):** O script Python identificava a quantidade de núcleos da máquina local e instanciava múltiplas *threads* internamente (ex: usando 70% da CPU/RAM) para processar N áudios simultaneamente dentro do mesmo processo.
+*   **Limitação:** Preso à capacidade de uma única máquina física (Scale Up).
+
+**Nova Arquitetura (Microsserviços + Kubernetes)**:
+*   **Worker Singleton:** O código do Worker (`call-classifier-worker`) foi desenhado para ser "burro" em termos de concorrência local. **Um container Docker = Um processo = Um áudio por vez.** Ele extrai o máximo da CPU/GPU para aquele arquivo único e não divide a memória com outras threads.
+*   **Escalabilidade Horizontal (HPA - K8s):** O paralelismo não acontece mais dentro do código Python, mas sim **na infraestrutura**. 
+    *   A API joga 1.000 chamadas na fila Redis (instantâneo).
+    *   Se você quiser processar 10 áudios ao mesmo tempo, você simplesmente "escala" o orquestrador para subir 10 réplicas (pods) do seu Worker Docker, por exemplo: `docker compose up -d --scale worker=10` ou via regras automáticas do HPA do Kubernetes.
+    *   As 10 réplicas competem pela fila do Redis simultaneamente, processando os dados 10x mais rápido de forma completamente distribuída.
+    *   Quando a fila esvazia, o Kubernetes "mata" (termina) as instâncias não utilizadas, poupando custo de servidor (Scale Out / In).
+
 ---
 
 ## 2. Design da API (Contrato)

@@ -4,3 +4,4 @@ pandas
 plotly
 python-dotenv
 xlsxwriter
+redis==5.0.1

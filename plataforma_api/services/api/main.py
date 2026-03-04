@@ -344,3 +344,37 @@ def get_calls(limit: int = 50):
 
     except Exception as e:
         return {"error": str(e)}
+
+@app.delete("/v1/admin/queue", tags=["Admin"],
+         summary="Limpar Fila de Processamento",
+         description="Esvazia a fila do Redis, cancelando todos os áudios que ainda não começaram a ser processados.")
+def clear_queue():
+    import redis
+    REDIS_HOST = os.getenv("REDIS_HOST", "redis-service")
+    REDIS_PORT = int(os.getenv("REDIS_PORT", 6379))
+    QUEUE_NAME = os.getenv("QUEUE_NAME", "filas:processamento")
+    
+    try:
+        r = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, db=0)
+        tamanho = r.llen(QUEUE_NAME)
+        r.delete(QUEUE_NAME)
+        return {"status": "success", "message": f"Fila esvaziada. {tamanho} jobs cancelados."}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+@app.delete("/v1/admin/records", tags=["Admin"],
+         summary="Limpar Histórico de Classificações",
+         description="Remove todos os resultados de `job:*:result` do Redis. Zera o Dashboard e a aba de Auditoria.")
+def clear_records():
+    import redis
+    REDIS_HOST = os.getenv("REDIS_HOST", "redis-service")
+    REDIS_PORT = int(os.getenv("REDIS_PORT", 6379))
+    
+    try:
+        r = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, db=0, decode_responses=True)
+        keys = r.keys("job:*:result")
+        if keys:
+            r.delete(*keys)
+        return {"status": "success", "message": f"{len(keys)} registros de auditoria apagados. Dashboard zerado."}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}

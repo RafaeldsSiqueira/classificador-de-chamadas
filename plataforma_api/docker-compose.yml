@@ -85,6 +85,7 @@ services:
       - ../src:/app/src                             # Código classificador (usado pelo generate_report)
       - ../data:/app/data                           # Base RAG (para aba Gestão de Conhecimento)
       - ../relatorios_cliente:/app/relatorios        # Pasta de relatórios gerados (volume compartilhável)
+      - /home/rafael/gravações_para_analise:/app/gravações_para_analise:ro # Permite a aba "Pasta no Servidor" ler os áudios locais
     env_file: ../.env
     environment:
       - API_URL=http://api:8000                     # Aponta para o container da API (rede interna Docker)
