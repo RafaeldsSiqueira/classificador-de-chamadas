@@ -241,9 +241,10 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
         
         # ⚠️ O áudio de 3.8s ("se você está aqui senhor") não cai em nenhuma heurística
         # e sai da base como ERRO / EDGE CASE. Portanto, a verificação espectral DEVE
-        # rodar para TODOS os áudios curtos que tenham voz (RMS > 0.015),
+        # rodar para TODOS os áudios curtos que tenham voz (RMS > 0.005),
         # não apenas os previamente classificados como HUMANO.
-        if (duration < 10.0 and rms_now > 0.015 and self.forensic_enabled):
+        # Limiar 0.005 captura IVRs com volume moderado/baixo que antes escapavam.
+        if (duration < 10.0 and rms_now > 0.005 and self.forensic_enabled):
             
             print(f"   🔬 Verificação Espectral: Áudio curto e ativo ({duration:.1f}s, RMS={rms_now:.3f}) - Classe base: {classification_now}")
             try:
