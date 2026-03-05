@@ -99,6 +99,16 @@ Classifica automaticamente gravações de chamadas em **6 categorias**:
 └─────────────────┘     └──────────────────┘
 ```
 
+### 🔬 Lentes de Foco (Avanços em Casos Críticos)
+
+Para lidarmos com Falsos Positivos de altíssima complexidade (URAs que usam vozes humanas de atrizes de estúdio dizendo frases curtas), o motor foi cirurgicamente melhorado nas seguintes camadas vitais:
+
+**1. Melhoria na Física (Camada 5 - Espectral e ZCR):**
+Áudios de URA muito curtos (< 10s) não dão margem para Diarização de Falantes, portanto a "Verificação Espectral Curta" entra em campo avaliando apenas o Pitch (Tom). O risco era punir "Humanos Sussurrando ou Falando Baixo" na linha como se fossem máquina pela baixeza e monotonia do tom. **A Solução:** Implementamos a extração matemática do **ZCR (Zero Crossing Rate)**. O ZCR escuta a "Instabilidade" do ar. Se o sistema notar que o aúdio parece uma máquina, mas o atrito vocal do ZCR for altamente errático (STD > 0.05), ele saca que é um Humano raspando cordas vocais fricativas (sussurro/ruído) e absolve o Score aplicando um benefício da dúvida à Gravação.
+
+**2. Melhoria na Semântica (Camada 7 - LLM Anti-TTS):**
+URAs que rodam mensagens perfeitamente idênticas a uma pessoa, como _"se você está aqui, senhor, aguarde."_ costumavam hackear o LLM, que aprovava a frase considerando-a super orgânica. **A Solução:** Injetamos um ceticismo temporal no modelo Cognitivo. O LLM agora carrega um forte alerta cravado: _"Frases complexas, cortadas ou bem articuladas em menos de 5 segundos SÃO típicos recortes de URA/TTS. Humanos raramente desenrolam o idioma rápido assim no primeiro segundo da ligação."_ Com isso, URAs curtas geniais são imediatamente bloqueadas como **ATENDIMENTO_MÁQUINA**.
+
 ## 🏭 Processamento em Lote (Produção)
 
 ### ⚡ Novo: Processamento Paralelo Automático (v3.3)
