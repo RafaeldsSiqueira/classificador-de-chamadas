@@ -156,16 +156,17 @@ CATEGORIAS DISPONÍVEIS:
 INSTRUÇÕES FUNDAMENTAIS DE DECISÃO:
 - O Score Forense (Física do Áudio) é mais importante que o sentido do Texto!
 - Se Score Forense indicar ROBÔ (>0.3), classifique como ATENDIMENTO_MAQUINA, mesmo que o texto pareça pessoa real.
-- Se Score Forense indicar HUMANO (<=-0.15), classifique como HUMANO, mesmo que o texto não tenha "alô", seja estranho, ou seja apenas um "Texto longo sem saudação" ou um "Beep Isolado sem fala". A acústica provou que há um ser humano respirando/falando ou gerando ruído de fundo na linha.
+- CUIDADO COM ÁUDIOS CURTOS (< 5s): Frases complexas, cortadas ou bem articuladas (ex: "se você está aqui, senhor", "um momento por favor") ditas em menos de 5 segundos SÃO típicos recortes de URA/TTS. Humanos raramente falam dessa forma logo no primeiro segundo. Classifique como ATENDIMENTO_MAQUINA.
+- Se Score Forense indicar HUMANO (<=-0.15), classifique como HUMANO, mesmo que o texto não tenha "alô".
 - Se houver Beep Detectado + qualquer texto -> ATENDIMENTO_MAQUINA.
 - ATENÇÃO AO TIPO DE BEEP:
-  * Se Tipo de Beep = "TOQUE" (beep de chamada/ring, duração curta) e sem fala detectada:
-    - Score Forense HUMANO (<=-0.15) → CLIENTE_MUDO (pessoa atendeu mas não falou)
+  * Se Tipo de Beep = "TOQUE" e sem fala detectada:
+    - Score Forense HUMANO (<=-0.15) → CLIENTE_MUDO
     - Score neutro/indeterminado → CLIENTE_MUDO (benefício da dúvida)
     - Score ROBÔ (>0.3) → ATENDIMENTO_MAQUINA
-  * Se Tipo de Beep = "CAIXA" (beep de caixa postal, duração >2s) com texto → ATENDIMENTO_MAQUINA.
-- Textos genéricos longos (ex: "para a gente fazer bem feito") com Score Forense de HUMANO DEVEM ser classificados como HUMANO.
-- Se a análise Espectral der ALERTA de Voz Sintética, classifique como ATENDIMENTO_MAQUINA a menos que o Score Forense discorde fortemente.
+  * Se Tipo de Beep = "CAIXA" com texto → ATENDIMENTO_MAQUINA.
+- Textos genéricos longos com Score Forense de HUMANO DEVEM ser classificados como HUMANO.
+- Se a análise Espectral der ALERTA de Voz Sintética, classifique como ATENDIMENTO_MAQUINA.
 
 Responda APENAS em JSON válido estrito, sem formatação markdown:
 {{ "categoria": "HUMANO", "confianca": "ALTA|MEDIA|BAIXA", "razao": "explicação detalhada focada no peso forense" }}
@@ -253,10 +254,11 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                 
                 # Indicadores espectrais de voz sintética (TTS/URA):
                 # - f0_periodicity_ratio alto → voz muito regular = sintética
-                # - zcr_mean baixo para áudio com energia = voz sintetizada
-                # - spectral_flatness baixo = voz com harmônicos "limpos" (sintético)
+                # - zcr_std alto indica instabilidade sonora orgânica (sussurro, respiração humana constante cruzando o eixo zero caóticamente)
                 f0_period   = spectral.get("f0_periodicity_ratio", 0.0)
                 spec_flat   = spectral.get("spectral_flatness", 0.5)
+                # O forensic analyzer agora traz o zcr
+                zcr_std     = spectral.get("zcr_std", 0.0)
                 rms         = result.get("rms", 0.05)
                 
                 # Score simples: alta periodicidade F0 + baixa "sujeira" espectral = máquina
@@ -279,8 +281,18 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                 
                 # Áudio muito curto COM voz ativa = suspeito (URA curta ou TTS de bip)
                 if duration < 5.0 and rms > 0.015:
-                    machine_prob += 0.15
-                    reasons.append(f"Áudio curto e ativo ({duration:.1f}s, RMS={rms:.3f})")
+                    machine_prob += 0.30
+                    reasons.append(f"Áudio MUITO curto e ativo ({duration:.1f}s, RMS={rms:.3f}) - Risco Alto de Fragmento URA")
+                    
+                # ABSOLVIÇÃO FORENSE (Ruído Humano):
+                # Se acumulamos probabilidade de máquina, mas o ZCR for MUITO instável (std > 0.05)
+                # Isso indica fortemente Fricativas/Sussurros de um Humano ou ruído de ambiente vivo.
+                if machine_prob > 0 and zcr_std > 0.05:
+                    machine_prob -= 0.25 # Dá o benefício da dúvida
+                    reasons.append(f"ZCR Instável humano/fricativo detectado descontou penalidade (STD={zcr_std:.3f})")
+                
+                # Garante que não baixe de zero
+                machine_prob = max(0.0, machine_prob)
                 
                 result["spectral_machine_prob"] = round(machine_prob, 2)
                 print(f"   📊 Score Espectral de Máquina: {machine_prob:.2f} | Razões: {', '.join(reasons) if reasons else 'nenhuma'}")

@@ -210,12 +210,20 @@ def analyze_spectral_features(audio_path, duration_limit=10):
         centroid_mean = np.mean(centroid)
         centroid_std = np.std(centroid)
         
+        # 4. Zero Crossing Rate (ZCR)
+        # Fricativas/Sussurros tem ZCR alto/instável vs URA limpa com SNR alto
+        zcr = librosa.feature.zero_crossing_rate(y=y)
+        zcr_mean = np.mean(zcr)
+        zcr_std = np.std(zcr)
+        
         return {
             "rolloff_mean": float(rolloff_mean),
             "rolloff_std": float(rolloff_std),
             "flatness_mean": float(flatness_mean),
             "centroid_mean": float(centroid_mean),
             "centroid_std": float(centroid_std),
+            "zcr_mean": float(zcr_mean),
+            "zcr_std": float(zcr_std),
             "duration": float(len(y) / sr)
         }
         
