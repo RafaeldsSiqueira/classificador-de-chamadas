@@ -89,7 +89,7 @@ Classifica automaticamente gravações de chamadas em **6 categorias**:
        ▼
 ┌─────────────────┐     ┌──────────────────┐
 │ Diarização      │────▶│ Contagem Falantes│
-│ (Pyannote 3.1)  │     │ 1 = Máq / 2 = Hum│
+│ (Pyannote Com-1)│     │ 1 = Máq / 2 = Hum│
 └────────┬────────┘     └──────────────────┘
        │
        ▼
@@ -103,7 +103,9 @@ Classifica automaticamente gravações de chamadas em **6 categorias**:
 
 ### ⚡ Novo: Processamento Paralelo Automático (v3.3)
 
-O sistema agora usa **TODOS os núcleos da CPU**### 3. Executando o Classificador (v3.3)
+O sistema agora usa **TODOS os núcleos da CPU** alocando N-1 Workers automaticamente, processando múltiplos áudios em paralelo de forma transparente.
+
+### 3. Executando o Classificador (v3.3)
 
 O método recomendado é usar o **Processamento Paralelo** via `main.py`:
 
@@ -186,7 +188,7 @@ GEMINI_API_KEY=sua_chave_gemini_aqui
 GROQ_API_KEY=sua_chave_groq_aqui
 
 # HuggingFace (Obrigatório para Diarização - v3.3)
-# Aceitar licença em: https://hf.co/pyannote/speaker-diarization-3.1
+# Aceitar licença no portal da HuggingFace: https://huggingface.co/pyannote/speaker-diarization-community-1
 HF_TOKEN=seu_token_huggingface_write
 ```
 
