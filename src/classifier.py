@@ -1040,14 +1040,17 @@ class CallClassifier:
             result["detalhes"] = f"Detecção heurística: Pergunta + texto substantivo ({len(text.split())} palavras)"
             return self.normalize_result(result)
 
-        if len(text.split()) > 10 and "alô" not in text:
-             # Se texto longo sem saudação e não caiu em padrões acima, provavelmente é robô/máquina genérica
-             result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
-             result["metodo"] = "Heurística"
+        if len(text.split()) > 10 and not tem_saudacao:
+             # Se texto longo sem saudação e não caiu em padrões acima, não presuma máquina diretamente
+             # Marca para forçar a análise profunda do LLM + Forense
+             result["classificacao"] = "DESCONHECIDO"
+             result["metodo"] = "Heurística (Encaminhado p/ LLM)"
              result["origem_conhecida"] = False
              result["candidato_rag"] = True
-             result["detalhes"] = "Texto longo sem saudação (Genérico)"
-             # ---------------------------------------------------------
+             result["force_llm"] = True
+             result["detalhes"] = "Texto longo sem saudação (Genérico) - Requer LLM"
+             
+        # ---------------------------------------------------------
         # PÓS-PROCESSAMENTO / NORMALIZAÇÃO
         # ---------------------------------------------------------
         return self.normalize_result(result)
@@ -1062,6 +1065,12 @@ class CallClassifier:
         
         # 🔒 PRESERVA metadados se veio do RAG
         is_from_rag = result.get("metodo") == "RAG"
+        # Detectar tipo de beep (toque vs caixa‑postal)
+        if result.get("is_beep"):
+            # Duração > 2 s indica beep de caixa‑postal, caso contrário toque
+            result["beep_type"] = "CAIXA" if result.get("duration", 0) > 2.0 else "TOQUE"
+        else:
+            result["beep_type"] = None
         
         # 🆕 NOVA REGRA: Se veio do RAG e é voicemail/máquina, classifica como "Padrão Conhecido"
         if is_from_rag and ("MAQUINA" in cat or "MÁQUINA" in cat or "VOICEMAIL" in cat or "CORREIO" in cat):
@@ -1069,9 +1078,63 @@ class CallClassifier:
             # Mantém metadados do RAG
             return result
         
-        # 🔴 REGRA DE OURO: Se detectou BEEP, é MÁQUINA (Caixa Postal)
-        # Prioridade máxima sobre silêncio ou ruído
+        # ─────────────────────────────────────────────────────────────
+        # 1️⃣ REGRAS DE SILENÇO/MUTE  (prioridade sobre qualquer beep)
+        # ─────────────────────────────────────────────────────────────
+        # Ligação Muda: RMS mínimo ou falha de sinal
+        if "LIGAÇÃO MUDA" in cat or "FALHA DE SINAL" in cat or "REJEIÇÃO" in cat:
+            result["classificacao"] = "LIGAÇÃO MUDA"
+            if not is_from_rag:
+                result["metodo"] = "Regra"
+                result["origem_conhecida"] = False
+                result["candidato_rag"] = True
+            # campos de auditoria
+            result["rms"] = result.get("rms")
+            result["silence_duration"] = result.get("silence_duration")
+            result["beep_type"] = result.get("beep_type")
+            return result
+
+        # Cliente Mudo: silêncio ativo com energia mínima e duração
+        if "CLIENTE MUDO" in cat or "LINHA PRESA" in cat or "PROBLEMA TÉCNICO" in cat:
+            rms_val = result.get("rms", 0) or 0
+            sil_val = result.get("silence_duration", 0) or 0
+            if rms_val > 0.005 and sil_val > 3:
+                result["classificacao"] = "CLIENTE MUDO"
+                if not is_from_rag:
+                    result["metodo"] = "Regra"
+                    result["origem_conhecida"] = False
+                    result["candidato_rag"] = True
+                # campos de auditoria
+                result["rms"] = rms_val
+                result["silence_duration"] = sil_val
+                result["beep_type"] = result.get("beep_type")
+                return result
+
+        # ─────────────────────────────────────────────────────────────
+        # 2️⃣ REGRA DE BEEP  (após mute)
+        # ─────────────────────────────────────────────────────────────
         if result.get("is_beep"):
+            transc_vazia = not result.get("transcricao", "").strip() or result.get("transcricao", "") == "Sem transcrição."
+            # Beep de caixa-postal com texto → máquina
+            if result.get("beep_type") == "CAIXA" and not transc_vazia:
+                result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
+                if not is_from_rag:
+                    result["metodo"] = "Heurística (Beep Caixa)"
+                    result["detalhes"] += " [Beep Caixa-postal Detectado]"
+                    result["origem_conhecida"] = False
+                    result["candidato_rag"] = True
+                return result
+            # Beep sem transcrição → ambíguo, delegar ao LLM
+            if transc_vazia:
+                result["classificacao"] = "DESCONHECIDO"
+                if not is_from_rag:
+                    result["metodo"] = "Heurística (Beep Ambíguo p/ LLM)"
+                    result["detalhes"] += " [Beep Isolado sem fala - Requer IA]"
+                    result["origem_conhecida"] = False
+                    result["candidato_rag"] = True
+                    result["force_llm"] = True
+                return result
+            # Beep com transcrição → máquina
             result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
             if not is_from_rag:
                 result["metodo"] = "Heurística (Beep)"
@@ -1079,32 +1142,19 @@ class CallClassifier:
                 result["origem_conhecida"] = False
                 result["candidato_rag"] = True
             return result
+
         
 
-    # Mapeamento de Normalização
-        # LIGAÇÃO MUDA (RMS < 0.002 ou Falha Rápida)
-        if "LIGAÇÃO MUDA" in cat or "FALHA DE SINAL" in cat or "REJEIÇÃO" in cat:
-            result["classificacao"] = "LIGAÇÃO MUDA"
-            if not is_from_rag:
-                result["metodo"] = "Regra"
-                result["origem_conhecida"] = False
-                result["candidato_rag"] = True
-            
-        # CLIENTE MUDO (Silêncio Ativo, Linha Presa, Delay)
-        elif "CLIENTE MUDO" in cat or "LINHA PRESA" in cat or "PROBLEMA TÉCNICO" in cat:
-            result["classificacao"] = "CLIENTE MUDO"
-            if not is_from_rag:
-                result["metodo"] = "Regra"
-                result["origem_conhecida"] = False
-                result["candidato_rag"] = True
-            
-        # MÁQUINA (Beep, Voice Mail, Secretaria)
+        # ─────────────────────────────────────────────────────────────
+        # 3️⃣ FALLBACK GENÉRICO  (categorias de máquina)
+        # ─────────────────────────────────────────────────────────────
         if "MAQUINA" in cat or "MÁQUINA" in cat or "SECRETÁRIA" in cat or "VOICEMAIL" in cat or "CORREIO" in cat:
             result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
             if not is_from_rag:
                 result["metodo"] = "Heurística"
                 result["origem_conhecida"] = False
                 result["candidato_rag"] = True
+            return result
         
         elif "OPERADORA" in cat or "ANÚNCIO" in cat or "EXISTE" in cat or "FORA DE ÁREA" in cat:
             result["classificacao"] = "ANÚNCIO DE OPERADORA"

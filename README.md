@@ -17,6 +17,14 @@ Sistema inteligente de classificação automática de chamadas telefônicas usan
 🔄 **Dual Reports** - Relatórios Técnicos e Executivos (QA) separados  
 📊 **Performance 6-8x** - 5 horas -> ~1.5 horas (Estimado)
 
+### Novidades v3.4 (Março 2026):
+🔔 **Detecção de Tipo de Beep** - Distingue automaticamente beep de **toque** (ring) vs. beep de **caixa postal** usando duração do áudio  
+🤐 **Prioridade de Mute Refinada** - "Ligação Muda" e "Cliente Mudo" agora têm prioridade sobre a regra de Beep, evitando classificação incorreta como máquina  
+📏 **Limiares de RMS/Silêncio** - "Cliente Mudo" exige RMS > 0.005 e silêncio > 3s para classificação correta  
+🧠 **LLM para Casos Ambíguos** - Beep de toque sem fala é delegado ao LLM + Forense apenas quando RMS não é conclusivo  
+📋 **Campos de Auditoria** - `rms`, `silence_duration` e `beep_type` salvos no resultado para rastreabilidade  
+🧪 **Testes Unitários** - Suite de 6 cenários cobrindo todos os casos de beep/mute em `tests/test_beep_mute_logic.py`
+
 ### Destaques v3.2:
 🚀 **Whisper Large-v3-Turbo** - 5.8x mais rápido que Medium, qualidade superior  
 🎯 **Filtros de Alucinação** - 100% de acurácia em "ligação muda" (91/91)  
@@ -111,6 +119,34 @@ python3 scripts/processamento_lote.py --pasta "/caminho/para/audios" --workers 1
 - Média: **10.5s por arquivo** (vs ~40-60s sequencial)
 - Speedup: **4-6x mais rápido**
 - Sistema permanece responsivo (usa N-1 núcleos)
+
+### 4. Triagem Rápida via API (Novo na v4.1)
+
+Para integração com discadores PABX que precisam de resposta em tempo real, use a rota síncrona de triagem:
+
+```bash
+curl -X POST "http://localhost:8000/v1/audio/triage" \
+  -H "X-API-Key: sua-chave-aqui" \
+  -F "file=@/caminho/do/audio.wav"
+```
+
+**Retorno imediato (2-15s):**
+```json
+{
+  "status": "success",
+  "id": "e4b2d1c9...",
+  "arquivo": "audio.wav",
+  "resultado": "ROBÔ/URA",
+  "score": 1.7,
+  "transcricao": "se você está aqui...",
+  "motivo": "VETO: Variância Tonal Extremamente Baixa..."
+}
+```
+
+**💡 Casos de Uso Estratégicos:**
+1. **Integração com Asterisk/FreePBX:** O discador liga para o cliente. Assim que atende, grava 4 segundos de áudio e envia para a API. Se retornar `HUMANO`, a chamada é transferida para a fila de telemarketing. Se retornar `ROBÔ`, o discador desliga e higieniza o mailing, poupando tempo humano.
+2. **Higienização de Mailing On-the-Fly:** Enviar rajadas de áudios curtos para limpar bases de "caixa postal" antes de subir campanhas ativas.
+3. **Auditoria de Qualidade em Linha:** Confirmar se o "Alô" gravado pelo sistema bate com o que o operador relatou em tempo real.
 
 ---
 

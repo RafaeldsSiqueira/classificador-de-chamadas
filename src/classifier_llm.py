@@ -104,12 +104,30 @@ class SmartCallClassifier(CallClassifier):
         # Contexto Forense (se disponível)
         forensic_context_str = ""
         if forensic_data:
+             spectral_prob = forensic_data.get('spectral_machine_prob')
+             spectral_warning = forensic_data.get('spectral_warning', False)
+
+             spectral_alert = ""
+             if spectral_warning and spectral_prob is not None:
+                 spectral_alert = f"""
+!!! ATENÇÃO PRIORITÁRIA: Análise espectral indica ALTA PROBABILIDADE de voz sintética
+(TTS/URA) nesta chamada curta. Score espectral de máquina = {spectral_prob:.2f} (limiar crítico: 0.50).
+ISTO INCLINA FORTEMENTE PARA ATENDIMENTO_MAQUINA. Somente classifique como HUMANO
+se a transcrição contiver diálogo inequivocamente humano (resposta contextual, emoção clara).
+Frases como 'se você está aqui, senhor' SÃO frases de URA interativa! Desconfie!
+!!!"""
+             elif spectral_prob is not None and spectral_prob >= 0.25:
+                 spectral_alert = f"\nATENÇÃO: Indicadores moderados de voz sintética (Score espectral={spectral_prob:.2f}). Analise com cuidado."
+
+             score_val = forensic_data.get('score')
+             score_str = f"{score_val:.2f}" if score_val is not None else "N/A"
              forensic_context_str = f"""
 METADADOS FORENSES (Análise Avançada):
-- Score Sintético: {forensic_data.get('score', 0):.2f} (Veredicto: {forensic_data.get('verdict', 'N/A')})
+- Score Sintético: {score_str} (Veredicto: {forensic_data.get('verdict', 'N/A')})
 - Falantes Detectados: {forensic_data.get('num_speakers', 0)}
 - Taxa de Sobreposição (Overlap): {forensic_data.get('overlap_ratio', 0):.1%} (Humano > 1%)
 - Análise Espectral: {forensic_data.get('spectral_verdict', 'N/A')}
+{spectral_alert}
 """
 
         # Prompt melhorado com mais contexto
@@ -135,16 +153,22 @@ CATEGORIAS DISPONÍVEIS:
 6. LIGACAO_MUDA - Silêncio prolongado >9s ou ruído sem fala
 7. OUTRO - Caso não categorizado ou ambíguo
 
-INSTRUÇÕES:
-- Analise o contexto completo (texto + metadados de áudio + forense se houver)
-- Se houver beep + texto sobre recado/caixa postal -> ATENDIMENTO_MAQUINA
-- Se texto longo com saudação natural -> HUMANO
-- Se Score Forense indicar ROBÔ (>0.4) considere fortemente ATENDIMENTO_MAQUINA
-- Se Score Forense indicar HUMANO (<-0.2) considere fortemente HUMANO
-- Use a duração e RMS para validar a classificação
+INSTRUÇÕES FUNDAMENTAIS DE DECISÃO:
+- O Score Forense (Física do Áudio) é mais importante que o sentido do Texto!
+- Se Score Forense indicar ROBÔ (>0.3), classifique como ATENDIMENTO_MAQUINA, mesmo que o texto pareça pessoa real.
+- Se Score Forense indicar HUMANO (<=-0.15), classifique como HUMANO, mesmo que o texto não tenha "alô", seja estranho, ou seja apenas um "Texto longo sem saudação" ou um "Beep Isolado sem fala". A acústica provou que há um ser humano respirando/falando ou gerando ruído de fundo na linha.
+- Se houver Beep Detectado + qualquer texto -> ATENDIMENTO_MAQUINA.
+- ATENÇÃO AO TIPO DE BEEP:
+  * Se Tipo de Beep = "TOQUE" (beep de chamada/ring, duração curta) e sem fala detectada:
+    - Score Forense HUMANO (<=-0.15) → CLIENTE_MUDO (pessoa atendeu mas não falou)
+    - Score neutro/indeterminado → CLIENTE_MUDO (benefício da dúvida)
+    - Score ROBÔ (>0.3) → ATENDIMENTO_MAQUINA
+  * Se Tipo de Beep = "CAIXA" (beep de caixa postal, duração >2s) com texto → ATENDIMENTO_MAQUINA.
+- Textos genéricos longos (ex: "para a gente fazer bem feito") com Score Forense de HUMANO DEVEM ser classificados como HUMANO.
+- Se a análise Espectral der ALERTA de Voz Sintética, classifique como ATENDIMENTO_MAQUINA a menos que o Score Forense discorde fortemente.
 
-Responda APENAS em JSON válido:
-{{ "categoria": "...", "confianca": "ALTA|MEDIA|BAIXA", "razao": "explicação detalhada" }}
+Responda APENAS em JSON válido estrito, sem formatação markdown:
+{{ "categoria": "HUMANO", "confianca": "ALTA|MEDIA|BAIXA", "razao": "explicação detalhada focada no peso forense" }}
 """
 
         # OPÇÃO 1: GROQ PRIMEIRO (Prioridade Máxima)
@@ -203,6 +227,80 @@ Responda APENAS em JSON válido:
         # Só roda forense se tiver duração mínima (10s)
         # CORREÇÃO: A chave no dicionário é "duracao" (pt-br), não "duration"
         duration = result.get('duracao', 0)
+
+        # ──────────────────────────────────────────────────────────────────────────
+        # NOVO: Verificação Espectral para Chamadas Curtas com Heurística HUMANO
+        # Problema: chamadas curtas (< 10s) ignoram o forense completo.
+        # Se a heurística votou HUMANO com base só na transcrição, e o áudio é
+        # curto, existe alto risco de ser TTS/URA (voz sintética com palavras
+        # naturais). A análise espectral sozinha (sem diarização) é suficiente
+        # para detectar a periodicidade de voz sintética.
+        # ──────────────────────────────────────────────────────────────────────────
+        classification_now = result.get("classificacao", "").upper()
+        rms_now = result.get("rms", 0.0)
+        
+        # ⚠️ O áudio de 3.8s ("se você está aqui senhor") não cai em nenhuma heurística
+        # e sai da base como ERRO / EDGE CASE. Portanto, a verificação espectral DEVE
+        # rodar para TODOS os áudios curtos que tenham voz (RMS > 0.015),
+        # não apenas os previamente classificados como HUMANO.
+        if (duration < 10.0 and rms_now > 0.015 and self.forensic_enabled):
+            
+            print(f"   🔬 Verificação Espectral: Áudio curto e ativo ({duration:.1f}s, RMS={rms_now:.3f}) - Classe base: {classification_now}")
+            try:
+                from src.forensic_analyzer import analyze_spectral_features
+                spectral = analyze_spectral_features(file_path)
+                
+                # Indicadores espectrais de voz sintética (TTS/URA):
+                # - f0_periodicity_ratio alto → voz muito regular = sintética
+                # - zcr_mean baixo para áudio com energia = voz sintetizada
+                # - spectral_flatness baixo = voz com harmônicos "limpos" (sintético)
+                f0_period   = spectral.get("f0_periodicity_ratio", 0.0)
+                spec_flat   = spectral.get("spectral_flatness", 0.5)
+                rms         = result.get("rms", 0.05)
+                
+                # Score simples: alta periodicidade F0 + baixa "sujeira" espectral = máquina
+                machine_prob = 0.0
+                reasons = []
+                
+                if f0_period > 0.80:
+                    machine_prob += 0.5
+                    reasons.append(f"F0 muito periódico ({f0_period:.2f})")
+                elif f0_period > 0.65:
+                    machine_prob += 0.25
+                    reasons.append(f"F0 moderadamente periódico ({f0_period:.2f})")
+                    
+                if spec_flat < 0.05:
+                    machine_prob += 0.35
+                    reasons.append(f"Espectro muito limpo ({spec_flat:.3f})")
+                elif spec_flat < 0.12:
+                    machine_prob += 0.15
+                    reasons.append(f"Espectro limpo ({spec_flat:.3f})")
+                
+                # Áudio muito curto COM voz ativa = suspeito (URA curta ou TTS de bip)
+                if duration < 5.0 and rms > 0.015:
+                    machine_prob += 0.15
+                    reasons.append(f"Áudio curto e ativo ({duration:.1f}s, RMS={rms:.3f})")
+                
+                result["spectral_machine_prob"] = round(machine_prob, 2)
+                print(f"   📊 Score Espectral de Máquina: {machine_prob:.2f} | Razões: {', '.join(reasons) if reasons else 'nenhuma'}")
+                
+                if machine_prob >= 0.5:
+                    print(f"   ⚠️ ESPECTRO INDICA MÁQUINA ({machine_prob:.2f}) → Forçando confirmação via LLM")
+                    result["force_llm"] = True
+                    result["detalhes"] = result.get("detalhes", "") + \
+                        f" [SUSPEITA ESPECTRAL: Indicadores de voz sintética detectados em chamada curta. Score={machine_prob:.2f}. {'; '.join(reasons)}]"
+                elif machine_prob >= 0.25:
+                    print(f"   ℹ️ ESPECTRO INCERTO ({machine_prob:.2f}) → LLM vai confirmar de qualquer forma")
+                    result["detalhes"] = result.get("detalhes", "") + \
+                        f" [ATENÇÃO ESPECTRAL: Score={machine_prob:.2f}. {'; '.join(reasons)}]"
+                else:
+                    print(f"   ✅ ESPECTRO CONFIRMA HUMANO ({machine_prob:.2f})")
+                    result["detalhes"] = result.get("detalhes", "") + \
+                        f" [Espectro confirma humano (Score={machine_prob:.2f})]"
+                        
+            except Exception as e:
+                print(f"   ⚠️ Verificação espectral curta falhou: {e}")
+        # ──────────────────────────────────────────────────────────────────────────
         
         if duration >= 10.0:
             # Garante que o diarizador está carregado (Lazy Loading)
@@ -349,10 +447,9 @@ Responda APENAS em JSON válido:
 
         # Regra solicitada: "beleza" -> MÁQUINA
         # Geralmente é um bot que fala "Beleza" e desliga ou espera interação.
-        # "amor" -> Alucinação comum do Whisper em ruído (Adicionado em 18/02/26)
         clean_text = transcricao_lower.replace(".", "").replace(",", "").replace("!", "").replace("?", "").strip()
         
-        machine_hallucinations = ["beleza", "beleza hoje", "beleza pura", "amor", "amor amor"]
+        machine_hallucinations = ["beleza", "beleza hoje", "beleza pura"]
         
         if clean_text in machine_hallucinations and not forensic_veto:
              print(f"   ⚠️ CORREÇÃO: Alucinação/Bot '{clean_text}' detectado. Forçando MÁQUINA.")
@@ -466,13 +563,16 @@ Responda APENAS em JSON válido:
 
             # Reconstrói contexto forense se disponível
             forensic_context = None
-            if "forensic_score" in result:
+            if "forensic_score" in result or "spectral_machine_prob" in result:
                 forensic_context = {
                     "score": result.get("forensic_score"),
-                    "verdict": "HUMANO/INCERTO" if result.get("forensic_score") <= -0.15 else "ROBÔ",
+                    "verdict": "HUMANO/INCERTO" if (result.get("forensic_score") or 1) <= -0.15 else "ROBÔ",
                     "num_speakers": result.get("num_speakers", 0),
                     "overlap_ratio": result.get("overlap_ratio", 0),
-                    "spectral_verdict": result.get("forensic_details", "N/A")
+                    "spectral_verdict": result.get("forensic_details", "N/A"),
+                    # NOVO: espectral de chamadas curtas
+                    "spectral_machine_prob": result.get("spectral_machine_prob"),
+                    "spectral_warning": result.get("spectral_machine_prob", 0) >= 0.5
                 }
 
             # Chama LLM com contexto completo

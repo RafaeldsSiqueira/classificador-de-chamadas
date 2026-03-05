@@ -20,9 +20,10 @@ Esta pasta contém a nova arquitetura baseada em API e Workers.
    ```
 
 3. **Testar a API**:
-   - Acesso ao Swagger UI: [http://localhost:8000/docs](http://localhost:8000/docs)
-   - Enviar um áudio: `POST /v1/classify`
-   - Verificar status: `GET /v1/jobs/{job_id}`
+   - Acesso ao Swagger UI (Interativo): [http://localhost:8000/docs](http://localhost:8000/docs)
+   - **Triagem Síncrona (Tempo Real para PABX)**: `POST /v1/audio/triage` (Devolve o resultado na hora analisando acústica e texto).
+   - Enviar áudio para Fila Lote: `POST /v1/classify`
+   - Verificar status da Fila: `GET /v1/jobs/{job_id}`
 
 ## Configuração
 As variáveis de ambiente são carregadas do arquivo `.env` na raiz do projeto (passado para o container).

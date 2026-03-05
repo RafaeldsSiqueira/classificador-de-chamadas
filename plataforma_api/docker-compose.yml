@@ -30,11 +30,16 @@ services:
     volumes:
       - ./services/api:/app/services/api           # Hot-reload do código da API
       - ./temp_uploads:/tmp/uploads                 # Uploads temporários (compartilhado com worker)
+      - ../src:/app/src                             # Código Python do classificador (Para Triagem)
+      - ../scripts:/app/scripts                     # Scripts utilitários
+      - ../data:/app/data                           # Base vetorial RAG
+      - ./cache_huggingface:/root/.cache/huggingface  # Cache dos modelos
     env_file: ../.env                               # Carrega GEMINI_API_KEY, API_SECRET_KEY, etc
     environment:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - QUEUE_NAME=filas:processamento
+      - PYTHONPATH=/app:/app/src
     depends_on:
       - redis
     healthcheck:
@@ -86,6 +91,7 @@ services:
       - ../data:/app/data                           # Base RAG (para aba Gestão de Conhecimento)
       - ../relatorios_cliente:/app/relatorios        # Pasta de relatórios gerados (volume compartilhável)
       - /home/rafael/gravações_para_analise:/app/gravações_para_analise:ro # Permite a aba "Pasta no Servidor" ler os áudios locais
+      - ./temp_uploads:/tmp/uploads:ro              # Permite ler áudios recém processados para o Audit Player
     env_file: ../.env
     environment:
       - API_URL=http://api:8000                     # Aponta para o container da API (rede interna Docker)

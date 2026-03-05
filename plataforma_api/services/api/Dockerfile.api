@@ -8,10 +8,12 @@ WORKDIR /app
 # Instala dependências básicas
 COPY requirements.txt .
 
-# Limpa o requirements.txt para instalar APENAS o necessário para a API
-# (Remove torch, whisper, etc para economizar espaço na imagem da API)
-RUN grep -E "fastapi|uvicorn|redis|pydantic|python-multipart|requests|python-dotenv" requirements.txt > requirements_api.txt && \
-    pip install --no-cache-dir -r requirements_api.txt
+# Instala dependências de sistema (ffmpeg crítico para áudio)
+RUN apt-get update && apt-get install -y ffmpeg && rm -rf /var/lib/apt/lists/*
+
+# Instala TODAS as dependências (Agora a API precisa dos modelos para a rota /v1/audio/triage)
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
 
 # Copia código fonte (Contexto é a Raiz do Projeto ../)
 COPY src/ /app/src/

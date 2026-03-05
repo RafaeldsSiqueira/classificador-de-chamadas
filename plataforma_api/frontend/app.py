@@ -95,6 +95,16 @@ st.markdown("""
     div[data-testid="stMetricLabel"] {
         color: #A0A0A0;
     }
+    
+    /* Prevent Label Truncation */
+    .stSelectbox label p {
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+    }
+    div[data-testid="stSelectbox"] > label > div > p {
+        font-size: 15px !important;
+    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -154,7 +164,9 @@ def show_dashboard():
     cats = metrics.get("categories", {})
     padroes = metrics.get("rag_patterns", {})
     
-    humano = cats.get("HUMANO", 0) + cats.get("HUMANO (Atendimento)", 0)
+    # Agrupa todas as variações de Humano (inclusive as com prefixo "IA: ")
+    humano = sum(v for k, v in cats.items() if "HUMANO" in k.upper())
+    # O restante é considerado improdutivo (Máquina, Caixa Postal, Mudo, etc)
     maquina = total - humano
     
     pct_humano = (humano / total * 100) if total > 0 else 0
@@ -163,13 +175,33 @@ def show_dashboard():
 
     col1, col2, col3, col4 = st.columns(4)
     with col1:
-        st.metric("Total Processado", f"{total}")
+        st.markdown(f"""
+        <div style="background-color:#1E1E1E; padding:15px; border-radius:10px; border-left: 5px solid #00C851;">
+            <p style="margin:0; font-size:14px; color:#A0A0A0;">Total Processado</p>
+            <h2 style="margin:0; color:#FAFAFA;">{total}</h2>
+        </div>
+        """, unsafe_allow_html=True)
     with col2:
-        st.metric("Humano (Efetividade)", f"{pct_humano:.1f}%")
+        st.markdown(f"""
+        <div style="background-color:#1E1E1E; padding:15px; border-radius:10px; border-left: 5px solid #007E33;">
+            <p style="margin:0; font-size:14px; color:#A0A0A0;">Humano (Efetividade)</p>
+            <h2 style="margin:0; color:#FAFAFA;">{pct_humano:.1f}%</h2>
+        </div>
+        """, unsafe_allow_html=True)
     with col3:
-        st.metric("Improdutivas (Máq/Mudo)", f"{pct_maquina:.1f}%")
+        st.markdown(f"""
+        <div style="background-color:#1E1E1E; padding:15px; border-radius:10px; border-left: 5px solid #FF4444;">
+            <p style="margin:0; font-size:14px; color:#A0A0A0;">Improdutivas (Máq/Mudo)</p>
+            <h2 style="margin:0; color:#FAFAFA;">{pct_maquina:.1f}%</h2>
+        </div>
+        """, unsafe_allow_html=True)
     with col4:
-        st.metric("Padrões RAG Utilizados", f"{total_padroes_usados}")
+        st.markdown(f"""
+        <div style="background-color:#1E1E1E; padding:15px; border-radius:10px; border-left: 5px solid #9370DB;">
+            <p style="margin:0; font-size:14px; color:#A0A0A0;">Padrões RAG Utilizados</p>
+            <h2 style="margin:0; color:#FAFAFA;">{total_padroes_usados}</h2>
+        </div>
+        """, unsafe_allow_html=True)
     
     st.markdown("---")
     
@@ -179,7 +211,7 @@ def show_dashboard():
         with col_btn1:
             if st.button("🗑️ Zerar Gráficos e Registros (Dashboard + Auditoria)", type="secondary", use_container_width=True):
                 try:
-                    res = requests.delete(f"{API_URL}/v1/admin/records", timeout=10)
+                    res = requests.delete(f"{API_URL}/v1/admin/records", headers=api_headers(), timeout=10)
                     if res.status_code == 200:
                         st.success("Registros apagados com sucesso! Atualize a página.")
                     else:
@@ -190,7 +222,7 @@ def show_dashboard():
         with col_btn2:
             if st.button("🛑 Parar Processamento (Esvaziar fila)", type="secondary", use_container_width=True):
                 try:
-                    res = requests.delete(f"{API_URL}/v1/admin/queue", timeout=10)
+                    res = requests.delete(f"{API_URL}/v1/admin/queue", headers=api_headers(), timeout=10)
                     if res.status_code == 200:
                         st.success(res.json().get("message", "Fila esvaziada!"))
                     else:
@@ -220,6 +252,8 @@ def show_dashboard():
             # Encurtando os nomes das categorias para caberem melhor no gráfico de pizza
             nome_curto = {
                 'ATENDIMENTO DE MÁQUINA': 'Máquina',
+                'ATENDIMENTO DE PADRÃO CONHECIDO': 'Padrão Conhecido',
+                'PADRÃO CONHECIDO': 'Padrão Conhecido',
                 'MÁQUINA (Voicemail/URA)': 'URA/Voicemail',
                 'HUMANO': 'Humano',
                 'HUMANO (Atendimento)': 'Atendimento Humano',
@@ -235,6 +269,7 @@ def show_dashboard():
         colors = {
             'Máquina': '#663399',   
             'URA/Voicemail': '#5D00A3', 
+            'Padrão Conhecido': '#9370DB',
             'Humano': '#00C851',                  
             'Atendimento Humano': '#007E33',     
             'Cliente Mudo': '#FFBB33',            
@@ -300,55 +335,103 @@ def show_upload():
         
         if st.button("Iniciar Processamento", type="primary"):
             if uploaded_files:
-                progress = st.progress(0)
-                status = st.empty()
                 sucesso = 0
                 erros = 0
                 
                 for i, f in enumerate(uploaded_files):
-                    status.caption(f"Enviando: `{f.name}` ({f.size/1024:.1f} KB)")
+                    st.write("---")
+                    st.caption(f"**Arquivo {i+1} de {len(uploaded_files)}:** `{f.name}` ({f.size/1024:.1f} KB)")
+                    
+                    with st.expander("Ouvir Áudio", expanded=False):
+                        st.audio(f, format="audio/wav")
+                        
+                    progress_text = st.empty()
+                    progress_bar = st.progress(0)
                     
                     try:
-                        # Envia o arquivo para a API real
+                        progress_text.text("Enviando para o Classificador...")
+                        progress_bar.progress(10)
+                        
+                        # Envia o arquivo para a API
                         files = {"file": (f.name, f.getvalue(), f.type or "audio/wav")}
                         response = requests.post(f"{API_URL}/v1/classify", files=files, headers=api_headers(), timeout=30)
                         
                         if response.status_code in (200, 202):
-                            sucesso += 1
+                            job_data = response.json()
+                            job_id = job_data.get("job_id")
+                            
+                            progress_text.text("Na fila de processamento...")
+                            progress_bar.progress(30)
+                            
+                            # Faz polling para chegar até 100% acompanhando o job real
+                            max_retries = 120 # 2 minutos máx
+                            for retry in range(max_retries):
+                                time.sleep(1)
+                                try:
+                                    status_res = requests.get(f"{API_URL}/v1/jobs/{job_id}", headers=api_headers(), timeout=5)
+                                    if status_res.status_code == 200:
+                                        status_data = status_res.json()
+                                        state = status_data.get("status")
+                                        
+                                        if state == "completed":
+                                            progress_bar.progress(100)
+                                            progress_text.success(f"Finalizado: {status_data.get('message', 'Classificação salva com sucesso!')}")
+                                            sucesso += 1
+                                            break
+                                        elif state == "failed":
+                                            progress_bar.progress(100)
+                                            progress_text.error(f"Falha: {status_data.get('error', 'Erro desconhecido')}")
+                                            erros += 1
+                                            break
+                                        elif state == "processing":
+                                            progress_text.text("Analisando Voz e IA...")
+                                            # Spoofs progress from 40 to 90
+                                            current_p = 40 + min(50, retry * 2)
+                                            progress_bar.progress(current_p)
+                                except Exception as poll_e:
+                                    continue # Ignora erro de rede temporario no polling
+                            else:
+                                progress_text.warning("Demorando mais que o esperado, verifique o Dashboard mais tarde.")
+                                erros += 1
                         else:
+                            progress_text.error(f"Erro ao enviar: {response.text}")
                             erros += 1
-                            st.error(f"Erro ao enviar {f.name}: {response.text}")
+                            
                     except Exception as e:
                         erros += 1
-                        st.error(f"Falha de conexão com a API: {str(e)}")
+                        progress_text.error(f"Falha de conexão com a API: {str(e)}")
                         
-                    progress.progress((i+1)/len(uploaded_files))
-                
+                st.write("---")
                 if erros == 0:
-                    st.success(f"✅ {sucesso} arquivos enviados com sucesso para a fila do Worker!")
+                    st.success(f"✅ Todos os {sucesso} arquivos foram classificados com sucesso!")
                 else:
-                    st.warning(f"⚠️ {sucesso} enviados, {erros} falharam.")
+                    st.warning(f"⚠️ {sucesso} arquivos processados, {erros} apresentaram avisos/falhas.")
                     
-                time.sleep(3)
-                status.empty()
-                progress.empty()
             else:
                 st.warning("Por favor, selecione pelo menos um arquivo de áudio primeiro.")
 
     with tab2:
         st.markdown("##### Status da Fila Redis")
         try:
+            # Tenta conectar explicitamente na porta 6379 com timeout baixo para não travar UI
             import redis as redis_lib
-            r = redis_lib.Redis(host=os.getenv("REDIS_HOST", "redis"), port=int(os.getenv("REDIS_PORT", 6379)), db=0)
-            fila_len = r.llen(os.getenv("QUEUE_NAME", "filas:processamento"))
+            import os
+            
+            redis_host = os.environ.get("REDIS_HOST", "redis")
+            redis_port = int(os.environ.get("REDIS_PORT", 6379))
+            
+            r = redis_lib.Redis(host=redis_host, port=redis_port, db=0, socket_connect_timeout=1)
+            # Testa conexão
+            r.ping()
+            fila_len = r.llen("filas:processamento")
             st.metric("Jobs na Fila", fila_len, help="Número de áudios aguardando processamento")
             if fila_len == 0:
                 st.success("✅ Fila vazia — Worker em standby.")
             else:
-                st.info(f"⏳ {fila_len} áudio(s) sendo processados pelo Worker.")
+                st.info(f"⏳ {fila_len} áudio(s) sendo processados pelo Worker pesado na GPU/CPU.")
         except Exception as e:
-            st.info("Conecte ao Redis para ver a fila real.")
-            st.metric("Fila de Processamento", "Verifique os logs do Docker", "Ativo")
+            st.warning("⚠️ Não foi possível conectar ao Redis a partir da interface (O Worker continua trabalhando normalmente no backend).")
+            st.metric("Sistema de Enfileiramento", "Offline p/ Leitura", "Background OK")
 
     with tab3:
         st.markdown("##### Processar Pasta Local (Servidor)")
@@ -400,84 +483,176 @@ def show_upload():
 def show_audit():
     st.title("🎧 Auditoria & Player")
     
-    # Filtros Top Bar
+    # Filtros Top Bar — capturamos os valores para usar abaixo
     c1, c2, c3 = st.columns([1, 1, 2])
     with c1:
-        st.selectbox("Filtrar Categoria", ["Todas", "HUMANO", "MÁQUINA", "CLIENTE MUDO"])
+        filtro_cat = st.selectbox("Filtrar Categoria", ["Todas", "HUMANO", "MÁQUINA", "CLIENTE MUDO", "LIGAÇÃO MUDA", "PADRÃO CONHECIDO", "ANÚNCIO"])
     with c2:
-        st.selectbox("Ordenar por", ["Mais Recente", "Duração (Decrescente)", "Confiança (Crescente)"])
+        ordenar_por = st.selectbox("Ordenar por", ["Mais Recente", "Duração (Decrescente)", "Confiança (Crescente)"])
     with c3:
-        st.text_input("Buscar (ID, Telefone, Transcrição)", placeholder="Digite par a buscar...")
+        busca = st.text_input("Buscar (ID, Arquivo, Transcrição)", placeholder="Digite para buscar...").strip().lower()
 
-    # Main Layout
+    # Main Layout (col_player mantido para compatib. futura)
     col_list, col_player = st.columns([1, 2])
     
-    with col_list:
-        st.subheader("Chamadas Recentes")
-        
-        try:
-            response = requests.get(f"{API_URL}/v1/calls?limit=50", headers=api_headers(), timeout=5)
-            calls = response.json() if response.status_code == 200 else []
-        except:
-            calls = []
-            
-        if not calls:
-            st.info("Nenhuma chamada processada recentemente.")
-        
-        for c in calls:
-            # Seleciona icone baseado na categoria (usado safe get pois a API pode não retornar tudo se der erro local)
-            cat = c.get('cat', 'DESCONHECIDO')
-            icon = "🤖" if "MÁQUINA" in cat else "👤" if "HUMANO" in cat else "😶" if "MUDO" in cat else "❓"
-            
-            # Card Estilizado com HTML/CSS dentro do botão
-            label = f"{icon} {c.get('filename', c.get('id', 'N/A'))[:25]}\n{cat} • {c.get('dur', 'N/A')}"
-            if st.button(label, key=c.get('id', 'unknown'), help=f"Processado às {c.get('time', 'N/A')}"):
-                st.session_state['active_call'] = c
+    # Busca chamadas
+    try:
+        response = requests.get(f"{API_URL}/v1/calls?limit=800", headers=api_headers(), timeout=5)
+        calls = response.json() if response.status_code == 200 else []
+    except:
+        calls = []
 
-    with col_player:
+    # ── APLICAR FILTROS ──────────────────────────────────────────
+    # 1. Filtro de categoria
+    if filtro_cat != "Todas":
+        calls = [c for c in calls if filtro_cat.upper() in c.get('cat', '').upper()]
+
+    # 2. Busca textual (ID, filename, transcrição)
+    if busca:
+        calls = [c for c in calls if
+                 busca in c.get('id', '').lower() or
+                 busca in c.get('filename', '').lower() or
+                 busca in c.get('transcript', '').lower()]
+
+    # 3. Ordenação
+    if ordenar_por == "Duração (Decrescente)":
+        calls = sorted(calls, key=lambda x: float(x.get('dur', '0s').replace('s', '') or 0), reverse=True)
+    elif ordenar_por == "Confiança (Crescente)":
+        calls = sorted(calls, key=lambda x: float(x.get('confidence', 0)))
+    # "Mais Recente" → ordem padrão da API (já invertida)
+    # ─────────────────────────────────────────────────────────────
+
+    st.markdown(f"##### 🎙️ Chamadas Recentes — **{len(calls)}** resultado(s)")
+    if not calls:
+        st.info("Nenhuma chamada encontrada com os filtros aplicados.")
+    else:
+        call_map = {}
+        options = ["— Selecione uma chamada —"]
+        for c in calls:
+            cat = c.get('cat', 'DESCONHECIDO')
+            icon = "🤖" if "MÁQUINA" in cat else "👤" if "HUMANO" in cat else "😶" if "MUDO" in cat else "📚" if "PADRÃO" in cat else "❓"
+            short_name = c.get('filename', c.get('id', 'N/A'))
+            if '_' in short_name and len(short_name) > 36:
+                short_name = short_name[37:]
+            label = f"{icon} {short_name[:50]} | {cat} • {c.get('dur', 'N/A')}"
+            call_map[label] = c
+            options.append(label)
+
+        # Preserva a seleção anterior no selectbox
+        current_label = None
         if 'active_call' in st.session_state:
-            c = st.session_state['active_call']
-            st.markdown(f"### Visualizando: `{c.get('filename', c.get('id', 'N/A'))}`")
-            
-            # Metadata Row
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Classificação", c.get('cat', 'N/A'))
-            m2.metric("Confiança", f"{c.get('confidence', 0.0):.1f}%")
-            m3.metric("Duração", c.get('dur', 'N/A'))
-            m4.metric("ID", c.get('id', 'N/A')[:8])
-            
-            # Transcript Card
-            st.markdown("##### 📝 Transcrição")
-            
-            transcript = c.get('transcript', 'Sem transcrição.')
-            if transcript and transcript != "Sem transcrição.":
-                # Formata a transcrição simples para HTML
-                lines = transcript.split('\n')
-                html_lines = []
-                for line in lines:
-                    if "Atendente:" in line or "Agente:" in line or "SPEAKER_00" in line:
-                        color = "#00C851"
-                    else:
-                        color = "#FFBB33"
-                    html_lines.append(f'<span style="color: {color};">{line}</span><br>')
+            active = st.session_state['active_call']
+            active_fn = active.get('filename', active.get('id', ''))
+            if '_' in active_fn and len(active_fn) > 36:
+                active_fn = active_fn[37:]
+            active_cat = active.get('cat', '')
+            active_dur = active.get('dur', '')
+            active_icon = "🤖" if "MÁQUINA" in active_cat else "👤" if "HUMANO" in active_cat else "😶" if "MUDO" in active_cat else "📚" if "PADRÃO" in active_cat else "❓"
+            current_label = f"{active_icon} {active_fn[:50]} | {active_cat} • {active_dur}"
+
+        default_idx = options.index(current_label) if current_label in options else 0
+        selected = st.selectbox("", options, index=default_idx, label_visibility="collapsed")
+        if selected and selected != "— Selecione uma chamada —":
+            st.session_state['active_call'] = call_map[selected]
+
+    st.markdown("---")
+
+    # Player area — full width below the dropdown
+    if 'active_call' in st.session_state and st.session_state['active_call']:
+        c = st.session_state['active_call']
+        filename_display = c.get('filename', c.get('id', 'N/A'))
+        if '_' in filename_display and len(filename_display) > 36:
+            filename_display = filename_display[37:]
+        st.markdown(
+            f"<p style='color:#9370DB; font-size:14px; font-weight:600; margin-bottom:8px;'>"
+            f"📂 Visualizando: <code style='color:#E0E0E0; font-size:13px;'>{filename_display}</code></p>",
+            unsafe_allow_html=True
+        )
+
+        # Metadata Row — Classificação em HTML para não truncar, demais como metric
+        cat_display = c.get('cat', 'N/A')
+        conf_display = f"{c.get('confidence', 0.0):.1f}%"
+        dur_display  = c.get('dur', 'N/A')
+        id_display   = c.get('id', 'N/A')   # ID completo, sem corte
+
+        def mini_card(label, value):
+            return (
+                f"<div style='background:#1F1B2C; border:1px solid #362F4B; border-radius:8px; padding:10px 10px; height:100%;'>"
+                f"<p style='color:#A0A0A0; font-size:11px; margin:0 0 4px 0;'>{label}</p>"
+                f"<p style='color:#FAFAFA; font-size:12px; font-weight:600; margin:0; line-height:1.5; word-break:break-all;'>{value}</p>"
+                f"</div>"
+            )
+
+        m1, m2, m3, m4 = st.columns(4)
+        with m1:
+            st.markdown(mini_card("Classificação", cat_display), unsafe_allow_html=True)
+        with m2:
+            st.markdown(mini_card("Confiança", conf_display), unsafe_allow_html=True)
+        with m3:
+            st.markdown(mini_card("Duração", dur_display), unsafe_allow_html=True)
+        with m4:
+            st.markdown(mini_card("ID", id_display), unsafe_allow_html=True)
+
+        st.markdown("##### 🎵 Player de Áudio")
+        audio_filename = c.get('filename')
+        if audio_filename:
+            try:
+                # Busca o áudio via API stream endpoint e injeta via Base64 HTML para maior estabilidade
+                audio_res = requests.get(f"{API_URL}/v1/audio/play/{audio_filename}", headers=api_headers(), timeout=10)
+                if audio_res.status_code == 200:
+                    # Ao invés de Base64 (que trava navegadores com WAVs grandes), usamos a URL pública da API
+                    # A variável API_URL tem "http://api:8000" para acesso server-side Docker,
+                    # Mas o navegador do usuário precisa de "http://localhost:8000" (porta exposta)
+                    public_api_url = API_URL.replace("api:8000", "localhost:8000").replace("api:80", "localhost:80")
                     
-                transcript_html = "".join(html_lines)
-            else:
-                transcript_html = "<span style='color: #888;'>Nenhum diálogo detectado ou áudio muito curto.</span>"
-                
-            transcript_box = f"""
-            <div style="background-color: #1F1B2C; padding: 15px; border-radius: 8px; border: 1px solid #362F4B; max-height: 300px; overflow-y: auto;">
-                {transcript_html}
-            </div>
-            """
-            st.markdown(transcript_box, unsafe_allow_html=True)
-            
-            # JSON Toggler
-            with st.expander("🔍 Metadados Técnicos (JSON)"):
-                st.json(c)
-                
+                    audio_html = f'''
+                        <audio controls style="width: 100%; height: 40px; margin-bottom: 10px;" preload="auto">
+                            <source src="{public_api_url}/v1/audio/play/{audio_filename}#t=0.001" type="audio/wav">
+                            Seu navegador não suporta o elemento de áudio.
+                        </audio>
+                    '''
+                    st.markdown(audio_html, unsafe_allow_html=True)
+                else:
+                    st.warning("⚠️ Arquivo de áudio indisponível no momento (pode ter sido apagado ou estar inacessível).")
+            except Exception as e:
+                st.error(f"Erro ao carregar o player de áudio: {str(e)}")
         else:
-            st.info("👈 Selecione uma chamada na lista para auditar.")
+            st.warning("⚠️ Arquivo de áudio não registrado para esta chamada.")
+        
+        st.markdown("---")
+
+        # Transcript Card
+        st.markdown("##### 📝 Transcrição")
+        
+        transcript = c.get('transcript', 'Sem transcrição.')
+        if transcript and transcript != "Sem transcrição.":
+            # Formata a transcrição simples para HTML
+            lines = transcript.split('\n')
+            html_lines = []
+            for line in lines:
+                if "Atendente:" in line or "Agente:" in line or "SPEAKER_00" in line:
+                    color = "#00C851"
+                else:
+                    color = "#FFBB33"
+                html_lines.append(f'<span style="color: {color};">{line}</span><br>')
+                
+            transcript_html = "".join(html_lines)
+        else:
+            transcript_html = "<span style='color: #888;'>Nenhum diálogo detectado ou áudio muito curto.</span>"
+            
+        transcript_box = f"""
+        <div style="background-color: #1F1B2C; padding: 15px; border-radius: 8px; border: 1px solid #362F4B; max-height: 300px; overflow-y: auto;">
+            {transcript_html}
+        </div>
+        """
+        st.markdown(transcript_box, unsafe_allow_html=True)
+        
+        # JSON Toggler
+        with st.expander("🔍 Metadados Técnicos (JSON)"):
+            st.json(c)
+            
+    else:
+        st.info("👈 Selecione uma chamada na lista para auditar.")
 
 def show_rag_manager():
     st.title("🧠 Gestão de Conhecimento (RAG)")
@@ -511,22 +686,18 @@ def show_rag_manager():
         st.write("Script: `scripts/limpar_padroes_humanos.py`")
         
         if st.button("🧹 Executar Limpeza", type="secondary"):
-                import subprocess
-                
-                # Executa o script real localmente dentro do container
+            with st.spinner("Solicitando limpeza ao servidor..."):
                 try:
-                    result = subprocess.run(
-                        ["python3", "/app/scripts/limpar_padroes_humanos.py", "--confirm"],
-                        capture_output=True, text=True, check=True
-                    )
-                    st.success("✅ Limpeza concluída com sucesso!")
-                    st.warning("⚠️ O índice atual do RAG ainda contém os padrões sujos. Você PRECISA rodar a **Reconstrução Completa** na aba ao lado.")
-                    with st.expander("Ver Logs Genuínos do Script"):
-                        st.code(result.stdout)
-                except subprocess.CalledProcessError as e:
-                    st.error(f"Erro ao executar limpeza: {e}")
-                    with st.expander("Ver Logs de Erro"):
-                        st.code(e.stderr)
+                    res = requests.post(f"{API_URL}/v1/admin/rag/clean", headers=api_headers(), timeout=300)
+                    if res.status_code == 200:
+                        st.success("✅ Limpeza concluída com sucesso!")
+                        st.warning("⚠️ O índice atual do RAG ainda contém os padrões sujos. Você PRECISA rodar a **Reconstrução Completa** na aba ao lado.")
+                        with st.expander("Ver Logs Genuínos do Script"):
+                            st.code(res.json().get("logs", "Nenhum log retornado."))
+                    else:
+                        st.error(f"Erro ao executar limpeza: {res.text}")
+                except Exception as e:
+                    st.error(f"Falha de conexão: {e}")
                 
     with tab3:
         st.markdown("#### Reconstruir Base do Zero")
@@ -535,22 +706,17 @@ def show_rag_manager():
         st.write("Script: `scripts/reconstruir_rag.py --modo auto`")
         
         if st.button("🔄 Iniciar Reconstrução Completa", type="primary"):
-            with st.spinner("Lendo todos os áudios e gerando novos embeddings. Isso pode demorar..."):
-                import subprocess
-                
+            with st.spinner("Solicitando reconstrução ao servidor. Isso pode demorar..."):
                 try:
-                    # Roda reconstrução auto sem confirmação (já estamos clicando num botão)
-                    result = subprocess.run(
-                        ["python3", "/app/scripts/reconstruir_rag.py", "--modo", "auto"],
-                        capture_output=True, text=True, check=True
-                    )
-                    st.success("Base de Conhecimento Reconstruída com Sucesso! 🚀")
-                    with st.expander("Ver Logs da Reconstrução"):
-                        st.code(result.stdout)
-                except subprocess.CalledProcessError as e:
-                    st.error(f"Erro ao reconstruir RAG: {e}")
-                    with st.expander("Ver Logs de Erro"):
-                        st.code(e.stderr)
+                    res = requests.post(f"{API_URL}/v1/admin/rag/rebuild", headers=api_headers(), timeout=300)
+                    if res.status_code == 200:
+                        st.success("Base de Conhecimento Reconstruída com Sucesso! 🚀")
+                        with st.expander("Ver Logs da Reconstrução"):
+                            st.code(res.json().get("logs", "Sem logs."))
+                    else:
+                        st.error(f"Erro: {res.text}")
+                except Exception as e:
+                    st.error(f"Falha de conexão com a API: {e}")
 def show_reports():
     st.title("📈 Relatórios IA & Qualidade")
     st.markdown("Gere insights executivos usando Gemini/Llama sobre os lotes processados.")
@@ -574,20 +740,17 @@ def show_reports():
         
         with btn_col1:
             if st.button("🤖 Gerar Relatórios (AI Reviewer)", use_container_width=True):
-                with st.spinner(f"Analisando {selected_csv} com IA Reviewer (Gemini)..."):
-                    import subprocess
+                with st.spinner(f"Solicitando análise com IA Reviewer (Gemini) para o lote {selected_csv}..."):
                     try:
-                        result = subprocess.run(
-                            ["python3", "/app/scripts/ai_reviewer.py", "--input", csv_path],
-                            capture_output=True, text=True, check=True
-                        )
-                        st.success("Análise Concluída! Relatórios gerados com sucesso na pasta /relatorios.")
-                        with st.expander("Ver Logs do AI Reviewer"):
-                            st.code(result.stdout)
-                    except subprocess.CalledProcessError as e:
-                        st.error(f"Erro ao processar relatório IA: {e}")
-                        with st.expander("Ver Logs de Erro"):
-                            st.code(e.stderr)
+                        res = requests.post(f"{API_URL}/v1/admin/relatorios/review?csv_name={selected_csv}", headers=api_headers(), timeout=300)
+                        if res.status_code == 200:
+                            st.success("Análise Concluída! Relatórios gerados com sucesso na pasta /relatorios.")
+                            with st.expander("Ver Logs do AI Reviewer"):
+                                st.code(res.json().get("logs", "Nenhum log retornado."))
+                        else:
+                            st.error(f"Erro ao processar relatório IA: {res.text}")
+                    except Exception as e:
+                        st.error(f"Falha de conexão: {e}")
                             
         with btn_col2:
             if st.button("📊 Gerar Relatório Excel (Auditoria)", use_container_width=True):
