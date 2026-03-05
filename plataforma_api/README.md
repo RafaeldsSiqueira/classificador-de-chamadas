@@ -21,7 +21,7 @@ Esta pasta contém a nova arquitetura baseada em API e Workers.
 
 3. **Testar a API**:
    - Acesso ao Swagger UI (Interativo): [http://localhost:8000/docs](http://localhost:8000/docs)
-   - **Triagem Síncrona (Tempo Real para PABX)**: `POST /v1/audio/triage` (Devolve o resultado na hora analisando acústica e texto).
+   - **Triagem Síncrona (Tempo Real para PABX)**: `POST /v1/audio/triage` (Devolve o resultado na hora analisando texto e a acústica avançada, incluindo ZCR e RMS para áudios curtos).
    - Enviar áudio para Fila Lote: `POST /v1/classify`
    - Verificar status da Fila: `GET /v1/jobs/{job_id}`
 

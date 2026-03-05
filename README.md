@@ -24,6 +24,7 @@ Sistema inteligente de classificação automática de chamadas telefônicas usan
 🧠 **LLM para Casos Ambíguos** - Beep de toque sem fala é delegado ao LLM + Forense apenas quando RMS não é conclusivo  
 📋 **Campos de Auditoria** - `rms`, `silence_duration` e `beep_type` salvos no resultado para rastreabilidade  
 🧪 **Testes Unitários** - Suite de 6 cenários cobrindo todos os casos de beep/mute em `tests/test_beep_mute_logic.py`
+🌊 **Heurística de ZCR (Zero-Crossing Rate)** - Extração matemática para diferenciar o atrito caótico de sussurros humanos/fricativas da calmaria estabilizada de URAs, absolvendo áudios super curtos com extrema precisão na Análise Forense.
 
 ### Destaques v3.2:
 🚀 **Whisper Large-v3-Turbo** - 5.8x mais rápido que Medium, qualidade superior  
