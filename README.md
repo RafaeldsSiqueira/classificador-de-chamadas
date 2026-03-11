@@ -1,6 +1,6 @@
 # 🎯 Classificador de Chamadas v3.3
 
-Sistema inteligente de classificação automática de chamadas telefônicas usando **Whisper Large-v3-Turbo**, **RAG** (Retrieval Augmented Generation) e **LLM** (Google Gemini + Groq).
+Sistema inteligente de classificação automática de chamadas telefônicas usando **Whisper Large-v3-Turbo**, **RAG** (Retrieval Augmented Generation) e **LLM** (Google Gemini 2.5 Flash + Groq).
 
 [![Python](https://img.shields.io/badge/Python-3.12+-blue.svg)](https://python.org)
 [![Whisper](https://img.shields.io/badge/Whisper-Large--v3--Turbo-green.svg)](https://github.com/openai/whisper)
@@ -83,7 +83,7 @@ Classifica automaticamente gravações de chamadas em **6 categorias**:
 │ (Cache Local)   │
 └────────┬────────┘
        │
-       ├────▶ SCORE > 0.85? ────▶ ✅ Padrão Conhecido (PULA DIARIZAÇÃO)
+       ├────▶ SCORE > 0.63? ────▶ ✅ Padrão Conhecido (PULA DIARIZAÇÃO)
        │          (Sim)                   (Economia de tempo)
        │ (Não)
        ▼
@@ -94,8 +94,8 @@ Classifica automaticamente gravações de chamadas em **6 categorias**:
        │
        ▼
 ┌─────────────────┐     ┌──────────────────┐
-│ Google Gemini / │────▶│ Classificação    │
-│ Groq (Fallback) │     │ Final            │
+│ Google Gemini   │────▶│ Classificação    │
+│ 2.5/Groq (Llama)│     │ Final            │
 └─────────────────┘     └──────────────────┘
 ```
 
