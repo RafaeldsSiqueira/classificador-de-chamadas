@@ -597,23 +597,23 @@ def show_audit():
         audio_filename = c.get('filename')
         if audio_filename:
             try:
-                # Busca o áudio via API stream endpoint e injeta via Base64 HTML para maior estabilidade
-                audio_res = requests.get(f"{API_URL}/v1/audio/play/{audio_filename}", headers=api_headers(), timeout=10)
+                # Extrai apenas o nome do arquivo (sem caminho completo) para o endpoint da API
+                import base64
+                audio_basename = os.path.basename(audio_filename)
+                # Busca o áudio via API (server-side usando headers válidos de Auth)
+                audio_res = requests.get(f"{API_URL}/v1/audio/play/{audio_basename}", headers=api_headers(), timeout=10)
                 if audio_res.status_code == 200:
-                    # Ao invés de Base64 (que trava navegadores com WAVs grandes), usamos a URL pública da API
-                    # A variável API_URL tem "http://api:8000" para acesso server-side Docker,
-                    # Mas o navegador do usuário precisa de "http://localhost:8000" (porta exposta)
-                    public_api_url = API_URL.replace("api:8000", "localhost:8000").replace("api:80", "localhost:80")
-                    
+                    # Converte o buffer do wav recebido para base64, contornando qualquer problema de CORS
+                    b64_audio = base64.b64encode(audio_res.content).decode('utf-8')
                     audio_html = f'''
                         <audio controls style="width: 100%; height: 40px; margin-bottom: 10px;" preload="auto">
-                            <source src="{public_api_url}/v1/audio/play/{audio_filename}#t=0.001" type="audio/wav">
+                            <source src="data:audio/wav;base64,{b64_audio}" type="audio/wav">
                             Seu navegador não suporta o elemento de áudio.
                         </audio>
                     '''
                     st.markdown(audio_html, unsafe_allow_html=True)
                 else:
-                    st.warning("⚠️ Arquivo de áudio indisponível no momento (pode ter sido apagado ou estar inacessível).")
+                    st.warning(f"⚠️ Arquivo de áudio não encontrado no servidor ({audio_basename}). Pode ter sido apagado após o processamento.")
             except Exception as e:
                 st.error(f"Erro ao carregar o player de áudio: {str(e)}")
         else:
@@ -723,62 +723,119 @@ def show_reports():
     
     # Pegando a lista de arquivos reais da pasta do cliente (volume compartilhado ou criado dinamicamente)
     if os.path.exists(RELATORIOS_DIR):
-        csv_files = [os.path.basename(f) for f in glob.glob(f"{RELATORIOS_DIR}/*.csv")]
+        csv_files = sorted(
+            [os.path.basename(f) for f in glob.glob(f"{RELATORIOS_DIR}/*.csv")],
+            reverse=True  # Mais recentes primeiro (ordem alfabética descendente por data)
+        )
     else:
         csv_files = []
-        
-    csv_files = ["Nenhum Relatório Localizado"] if not csv_files else csv_files
-    selected_csv = st.selectbox("Selecione o Lote Processado (CSV)", csv_files)
-    
-    col_kpi, col_actions = st.columns(2)
-    
-    if selected_csv != "Nenhum Relatório Localizado":
+
+    PLACEHOLDER = "— Selecione um Relatório (CSV) —"
+    csv_options = [PLACEHOLDER] + csv_files
+
+    # Gerencia reset da seleção via session_state
+    if 'relatorio_selecionado' not in st.session_state:
+        st.session_state['relatorio_selecionado'] = PLACEHOLDER
+
+    col_sel, col_clear = st.columns([4, 1])
+    with col_sel:
+        selected_csv = st.selectbox(
+            "Selecione o Lote Processado (CSV)",
+            csv_options,
+            index=csv_options.index(st.session_state['relatorio_selecionado'])
+            if st.session_state['relatorio_selecionado'] in csv_options else 0,
+            key="selectbox_csv"
+        )
+        st.session_state['relatorio_selecionado'] = selected_csv
+
+    with col_clear:
+        st.markdown("<br>", unsafe_allow_html=True)  # Alinha verticalmente com o selectbox
+        if st.button("🗑️ Limpar", use_container_width=True, help="Limpar seleção atual"):
+            st.session_state['relatorio_selecionado'] = PLACEHOLDER
+            st.rerun()
+
+    if selected_csv and selected_csv != PLACEHOLDER:
         csv_path = os.path.join(RELATORIOS_DIR, selected_csv)
-        
+
+        # Botão de download do CSV selecionado
+        if os.path.exists(csv_path):
+            with open(csv_path, "rb") as csv_file:
+                st.download_button(
+                    label="⬇️ Baixar CSV Selecionado",
+                    data=csv_file,
+                    file_name=selected_csv,
+                    mime="text/csv",
+                    use_container_width=True
+                )
+
+        st.markdown("---")
+
         # Cria colunas para organizar os botões de ação
         btn_col1, btn_col2 = st.columns(2)
         
         with btn_col1:
-            if st.button("🤖 Gerar Relatórios (AI Reviewer)", use_container_width=True):
+            if st.button("🤖 Gerar Relatório Executivo (AI Reviewer)", use_container_width=True):
                 with st.spinner(f"Solicitando análise com IA Reviewer (Gemini) para o lote {selected_csv}..."):
                     try:
-                        res = requests.post(f"{API_URL}/v1/admin/relatorios/review?csv_name={selected_csv}", headers=api_headers(), timeout=300)
+                        res = requests.post(
+                            f"{API_URL}/v1/admin/relatorios/review?csv_name={selected_csv}",
+                            headers=api_headers(), timeout=300
+                        )
                         if res.status_code == 200:
-                            st.success("Análise Concluída! Relatórios gerados com sucesso na pasta /relatorios.")
+                            st.success("✅ Análise Concluída! Relatórios gerados com sucesso.")
                             with st.expander("Ver Logs do AI Reviewer"):
                                 st.code(res.json().get("logs", "Nenhum log retornado."))
+                            # Oferecer download do relatório IA gerado
+                            ai_report_name = selected_csv.replace(".csv", "_relatorio_ia.md")
+                            ai_report_path = os.path.join(RELATORIOS_DIR, ai_report_name)
+                            if os.path.exists(ai_report_path):
+                                with open(ai_report_path, "rb") as ai_file:
+                                    st.download_button(
+                                        "⬇️ Baixar Relatório Executivo (MD)",
+                                        data=ai_file,
+                                        file_name=ai_report_name,
+                                        mime="text/markdown"
+                                    )
                         else:
                             st.error(f"Erro ao processar relatório IA: {res.text}")
                     except Exception as e:
                         st.error(f"Falha de conexão: {e}")
                             
         with btn_col2:
-            if st.button("📊 Gerar Relatório Excel (Auditoria)", use_container_width=True):
-                with st.spinner("Gerando gráficos e planilha Excel para auditoria humana..."):
+            if st.button("📊 Gerar Tabela de Auditoria (Excel)", use_container_width=True):
+                with st.spinner("Gerando planilha Excel para auditoria humana..."):
                     import subprocess
                     try:
                         result = subprocess.run(
                             ["python3", "/app/src/generate_report.py", csv_path],
                             capture_output=True, text=True, check=True
                         )
-                        st.success("Excel gerado com sucesso na pasta /relatorios!")
-                        # O script retorna o caminho no log, podemos mostrá-lo
+                        st.success("✅ Excel gerado com sucesso!")
                         with st.expander("Ver Logs de Geração"):
                             st.code(result.stdout)
+                        # Oferecer download do Excel gerado
+                        excel_name = selected_csv.replace(".csv", "_auditoria.xlsx")
+                        excel_path = os.path.join(RELATORIOS_DIR, excel_name)
+                        if os.path.exists(excel_path):
+                            with open(excel_path, "rb") as excel_file:
+                                st.download_button(
+                                    "⬇️ Baixar Excel de Auditoria",
+                                    data=excel_file,
+                                    file_name=excel_name,
+                                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                )
                     except subprocess.CalledProcessError as e:
                         st.error(f"Erro ao gerar Excel: {e}")
                         with st.expander("Ver Logs de Erro"):
                             st.code(e.stderr)
 
         st.markdown("---")
-        # Informações visuais abaixo dos botões
-        with col_kpi:
-            st.markdown("### 📄 Relatório Executivo (IA)")
-            st.info("Disponível após clicar no botão do AI Reviewer.")
-            
-        with col_actions:
-            st.markdown("### 🛠 Tabela de Auditoria (Excel)")
-            st.info("Disponível após gerar o Excel Profissional.")
+        st.markdown("### 📄 Relatório Executivo (IA)")
+        st.info("Clique em **Gerar Relatório Executivo** acima para criar e baixar o relatório com insights do Gemini.")
+        st.markdown("### 🛠 Tabela de Auditoria (Excel)")
+        st.info("Clique em **Gerar Tabela de Auditoria** acima para criar e baixar a planilha Excel com todos os dados.")
+    else:
+        st.info("👆 Selecione um relatório CSV processado para começar.")
 
 # Roteamento
 if page == "Dashboard Operacional":

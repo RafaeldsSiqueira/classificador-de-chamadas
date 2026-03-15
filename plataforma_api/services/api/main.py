@@ -1,6 +1,7 @@
 from fastapi import FastAPI, UploadFile, File, Request, Security, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import uuid
 import os
@@ -41,6 +42,16 @@ curl -H "X-API-Key: sua-chave-aqui" http://servidor:8000/v1/audio/triage
     """,
     docs_url="/docs",
     redoc_url="/redoc"
+)
+
+# Configuração do CORS para permitir o Frontend de acessar arquivos e roteamentos
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # Em produção, restringir para os domínios do painel
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["*"]
 )
 
 # Injeta o esquema de segurança no OpenAPI para aparecer o botão Authorize
@@ -226,7 +237,9 @@ async def audio_triage(file: UploadFile = File(...)):
 @app.get("/v1/audio/play/{filename}", tags=["Media"], summary="Stream de Áudio para o Player do Front-End")
 async def play_audio(filename: str):
     import os
-    from fastapi.responses import FileResponse
+    import subprocess
+    import tempfile
+    from fastapi.responses import StreamingResponse, FileResponse
     from fastapi import HTTPException
     
     # Lista de pastas de onde a API e o worker podem ter acesso ao áudio
@@ -234,18 +247,65 @@ async def play_audio(filename: str):
         "/tmp/uploads",
         "/app/data",
         "/app/gravações_para_analise",
-        "/home/rafael/gravações_para_analise", # Mapeamento do host se a API tiver acesso
+        "/home/rafael/gravações_para_analise",
         "/app/relatorios" 
     ]
     
+    filepath = None
     for base in pastas_busca:
         if os.path.exists(base):
             for root, dirs, files in os.walk(base):
+                # Busca exata primeiro
                 if filename in files:
                     filepath = os.path.join(root, filename)
-                    return FileResponse(filepath, media_type="audio/wav")
-                    
-    raise HTTPException(status_code=404, detail="Arquivo de áudio não encontrado no servidor.")
+                    break
+                # Busca por sufixo: arquivos gravados pelo worker têm prefixo UUID_{nome_original}
+                matching = [f for f in files if f.endswith(f"_{filename}") or f == filename]
+                if matching:
+                    filepath = os.path.join(root, matching[0])
+                    break
+        if filepath:
+            break
+            
+    if not filepath:
+        raise HTTPException(status_code=404, detail=f"Arquivo de áudio '{filename}' não encontrado.")
+
+    # Converte para PCM WAV (suportado por todos os browsers) via ffmpeg
+    # Arquivos telefônicos geralmente são ADPCM, GSM ou G711 — não suportados nativamente pelo Chrome
+    try:
+        # Cria arquivo temporário para a versão PCM
+        tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+        tmp_path = tmp.name
+        tmp.close()
+        
+        result = subprocess.run(
+            ["ffmpeg", "-y", "-i", filepath,
+             "-ar", "8000", "-ac", "1", "-acodec", "pcm_s16le",
+             tmp_path],
+            capture_output=True, timeout=15
+        )
+        
+        if result.returncode == 0 and os.path.exists(tmp_path):
+            def iterfile():
+                with open(tmp_path, "rb") as f:
+                    yield from f
+                # Cleanup
+                try:
+                    os.unlink(tmp_path)
+                except:
+                    pass
+            
+            return StreamingResponse(
+                iterfile(),
+                media_type="audio/wav",
+                headers={"Content-Disposition": f"inline; filename={filename}"}
+            )
+    except Exception:
+        pass  # Se ffmpeg falhar, serve o arquivo original
+    
+    # Fallback: serve o arquivo original sem conversão
+    return FileResponse(filepath, media_type="audio/wav")
+
 
 @app.post("/v1/classify", response_model=JobResponse, tags=["Classificação em Lote"],
           summary="Enviar áudio para classificação Assíncrona via Fila (Redis)",
