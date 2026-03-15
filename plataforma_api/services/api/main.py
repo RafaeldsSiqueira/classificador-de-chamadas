@@ -681,17 +681,26 @@ def ai_reviewer(csv_name: str):
          return {"status": "error", "message": f"Erro inesperado: {str(e)}"}
 
 @app.post("/v1/admin/rag/clean", tags=["Admin"],
-         summary="Executar Limpeza",
-         description="Aciona o script de limpeza do RAG.")
-def clean_rag():
+         summary="Executar Limpeza Guiada",
+         description="Aciona o script de limpeza do RAG fornecendo um CSV.")
+async def clean_rag(file: UploadFile = File(...)):
     import subprocess
+    import tempfile
     import os
+    import shutil
     try:
+        tmp_dir = os.path.join("/tmp/uploads", "higienizacao")
+        os.makedirs(tmp_dir, exist_ok=True)
+        file_path = os.path.join(tmp_dir, file.filename)
+        
+        with open(file_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+            
         result = subprocess.run(
-            ["python3", "/app/scripts/limpar_padroes_humanos.py", "--confirm"],
+            ["python3", "/app/scripts/limpar_padroes_humanos.py", "--target_csv", file_path],
             capture_output=True, text=True, check=True
         )
-        return {"status": "success", "message": "Análise Concluída!", "logs": result.stdout}
+        return {"status": "success", "message": "Higienização focada concluída!", "logs": result.stdout}
     except subprocess.CalledProcessError as e:
         return {"status": "error", "message": f"Erro: {e}", "logs": e.stderr}
     except Exception as e:

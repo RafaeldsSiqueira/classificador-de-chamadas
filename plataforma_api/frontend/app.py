@@ -700,23 +700,28 @@ def show_rag_manager():
                 st.error("Preencha o nome do padrão e selecione arquivos.")
                 
     with tab2:
-        st.markdown("#### Auditoria e Limpeza de Padrões Humanos")
-        st.info("Remove áudios de humanos que caíram acidentalmente nas pastas de robôs. Executar a cada 3 meses ou se o sistema começar a errar.")
-        st.write("Script: `scripts/limpar_padroes_humanos.py`")
+        st.markdown("#### Auditoria e Limpeza Guiada de Falsos Positivos")
+        st.info("Utilize esta aba para enviar um CSV de relatório onde a Inteligência acidentalmente classificou Humanos como 'MÁQUINA' (Falso Positivo). O Sistema vasculhará apenas os áudios apontados no CSV.")
         
-        if st.button("🧹 Executar Limpeza", type="secondary"):
-            with st.spinner("Solicitando limpeza ao servidor..."):
-                try:
-                    res = requests.post(f"{API_URL}/v1/admin/rag/clean", headers=api_headers(), timeout=300)
-                    if res.status_code == 200:
-                        st.success("✅ Limpeza concluída com sucesso!")
-                        st.warning("⚠️ O índice atual do RAG ainda contém os padrões sujos. Você PRECISA rodar a **Reconstrução Completa** na aba ao lado.")
-                        with st.expander("Ver Logs Genuínos do Script"):
-                            st.code(res.json().get("logs", "Nenhum log retornado."))
-                    else:
-                        st.error(f"Erro ao executar limpeza: {res.text}")
-                except Exception as e:
-                    st.error(f"Falha de conexão: {e}")
+        file_to_clean = st.file_uploader("Envie o Relatório CSV com os suspeitos de contaminação:", type=["csv"], key="clean_csv_upload")
+        
+        if st.button("🧹 Iniciar Higienização Guiada", type="secondary"):
+            if file_to_clean:
+                with st.spinner("Analisando arquivos e exilando contaminações..."):
+                    try:
+                        files = {"file": (file_to_clean.name, file_to_clean.getvalue(), "text/csv")}
+                        res = requests.post(f"{API_URL}/v1/admin/rag/clean", headers=api_headers(), files=files, timeout=300)
+                        if res.status_code == 200 and res.json().get("status") == "success":
+                            st.success("✅ Higienização focada concluída com sucesso!")
+                            st.warning("⚠️ Os áudios humanos foram banidos das pastas alvo. Para aplicar a amnésia vetorial para os próximos processamentos, rode a **Reconstrução Completa** na aba ao lado.")
+                            with st.expander("Ver Logs Genuínos do Script"):
+                                st.code(res.json().get("logs", "Nenhum log retornado."))
+                        else:
+                            st.error(f"Erro ao executar limpeza: {res.text}")
+                    except Exception as e:
+                        st.error(f"Falha de conexão: {e}")
+            else:
+                st.warning("⚠️ Envie um arquivo CSV válido antes de prosseguir.")
                 
     with tab3:
         st.markdown("#### Reconstruir Base do Zero")
