@@ -102,6 +102,10 @@ def main():
                 # Chama o classifier
                 result = classifier.classify(file_path)
                 
+                # Injeta o ID Job e o Nome do Lote no resultado final para a interface geradora de CSV
+                result["job_id"] = job_id
+                result["batch_name"] = job.get("batch_name", "Lote_Unico")
+                
                 elapsed = (datetime.now() - start_time).total_seconds()
                 
                 # --- PÓS-PROCESSAMENTO ---

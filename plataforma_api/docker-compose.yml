@@ -33,6 +33,7 @@ services:
       - ../src:/app/src                             # Código Python do classificador (Para Triagem)
       - ../scripts:/app/scripts                     # Scripts utilitários
       - ../data:/app/data                           # Base vetorial RAG
+      - ../relatorios_cliente:/app/relatorios        # Pasta de exportação do CSV
       - ./cache_huggingface:/root/.cache/huggingface  # Cache dos modelos
     env_file: ../.env                               # Carrega GEMINI_API_KEY, API_SECRET_KEY, etc
     environment:

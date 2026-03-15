@@ -101,6 +101,9 @@ def main():
                 
                 # Chama o classifier
                 result = classifier.classify(file_path)
+
+                result["job_id"] = job_id
+                result["batch_name"] = job.get("batch_name", "Lote_Unico")
                 
                 elapsed = (datetime.now() - start_time).total_seconds()
                 

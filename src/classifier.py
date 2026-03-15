@@ -1088,6 +1088,11 @@ class CallClassifier:
                 result["metodo"] = "Regra"
                 result["origem_conhecida"] = False
                 result["candidato_rag"] = True
+            
+            # Limpa flag de LLM que beeps enganosos poderiam ter ativado
+            if "force_llm" in result:
+                result["force_llm"] = False
+
             # campos de auditoria
             result["rms"] = result.get("rms")
             result["silence_duration"] = result.get("silence_duration")
@@ -1095,15 +1100,22 @@ class CallClassifier:
             return result
 
         # Cliente Mudo: silêncio ativo com energia mínima e duração
-        if "CLIENTE MUDO" in cat or "LINHA PRESA" in cat or "PROBLEMA TÉCNICO" in cat:
+        if "CLIENTE MUDO" in cat or "LINHA PRESA" in cat or "PROBLEMA TÉCNICO" in cat or "DELAY" in cat:
             rms_val = result.get("rms", 0) or 0
             sil_val = result.get("silence_duration", 0) or 0
-            if rms_val > 0.005 and sil_val > 3:
+            dur_val = result.get("duration", result.get("duracao", 0)) or 0
+            
+            if rms_val > 0.005 and (sil_val > 3 or dur_val >= 2.5):
                 result["classificacao"] = "CLIENTE MUDO"
                 if not is_from_rag:
                     result["metodo"] = "Regra"
                     result["origem_conhecida"] = False
                     result["candidato_rag"] = True
+                
+                # Reseta LLM para Cliente Mudo confirmado não cair em Desconhecido
+                if "force_llm" in result:
+                    result["force_llm"] = False
+
                 # campos de auditoria
                 result["rms"] = rms_val
                 result["silence_duration"] = sil_val

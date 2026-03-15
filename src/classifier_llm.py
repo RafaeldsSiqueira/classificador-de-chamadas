@@ -257,8 +257,10 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
         # rodar para TODOS os áudios curtos que tenham voz (RMS > 0.005),
         # não apenas os previamente classificados como HUMANO.
         # Limiar 0.005 captura IVRs com volume moderado/baixo que antes escapavam.
-        if (duration < 10.0 and rms_now > 0.005 and self.forensic_enabled):
-            
+        # Evita analisar espectro de ruído puro (Mudo/Falha) para não acionar falso robô por periodicidade estática
+        is_mute_or_fail = any(kw in classification_now for kw in ["MUD", "FALHA", "REJEIÇÃO", "PRESA", "DELAY"])
+
+        if (duration < 10.0 and rms_now > 0.005 and self.forensic_enabled and not is_mute_or_fail):            
             print(f"   🔬 Verificação Espectral: Áudio curto e ativo ({duration:.1f}s, RMS={rms_now:.3f}) - Classe base: {classification_now}")
             try:
                 from src.forensic_analyzer import analyze_spectral_features
@@ -687,7 +689,25 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                 except:
                     result["detalhes"] = f"IA Raw: {llm_analysis}"
                     return self.normalize_result(result)
-        
+        # ==========================================================
+        # 5. AUTO-FALLBACK FINAL (VAD Limbo Bypass)
+        # ==========================================================
+        # Se o áudio passou por CLASSIFIER.PY como DESCONHECIDO e 
+        # o LLM ignorou a chamada porque a transcrição estava vazia e 
+        # a forense disse que não haviam falantes (score ruim).
+        if result.get("classificacao") == "DESCONHECIDO" and not result.get("transcricao"):
+            dur_val = result.get("duracao", 0.0)
+            if dur_val <= 2.9:
+                result["classificacao"] = "FALHA DE SINAL / REJEIÇÃO"
+            elif 2.9 < dur_val < 9.0:
+                result["classificacao"] = "CLIENTE MUDO"
+            else:
+                result["classificacao"] = "LIGAÇÃO MUDA"
+            
+            result["detalhes"] = f"[Auto-Fallback VAD: Ruído de Fundo sem fala útil detectada] - Dur: {dur_val:.1f}s"
+            result["metodo"] = "Heurística (LLM Bypass)"
+            print(f"   🛡️ FALLBACK FINAL: Classificador retificou DESCONHECIDO (sem fala) para {result['classificacao']}")
+
         return self.normalize_result(result)
 
     def call_groq_fallback(self, prompt):

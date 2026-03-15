@@ -28,7 +28,9 @@ def generate_report(csv_path):
 
     # Gera nome do arquivo Excel
     timestamp = datetime.now().strftime("%Y%m%d_%H%M")
-    output_xlsx = f"relatorios/Relatorio_Auditoria_{timestamp}.xlsx"
+    
+    dir_name = os.path.dirname(csv_path) if os.path.dirname(csv_path) else "relatorios"
+    output_xlsx = os.path.join(dir_name, f"Relatorio_Auditoria_{timestamp}.xlsx")
     
     # Cria o Excel Writer com engine XlsxWriter (para formatação rica)
     writer = pd.ExcelWriter(output_xlsx, engine='xlsxwriter')

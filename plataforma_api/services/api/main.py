@@ -1,4 +1,4 @@
-from fastapi import FastAPI, UploadFile, File, Request, Security, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, Request, Security, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
 from fastapi.middleware.cors import CORSMiddleware
@@ -322,7 +322,7 @@ curl -X POST http://servidor:8000/v1/classify \\
      -F "file=@ligacao.wav"
 ```
 """)
-async def classify_audio(file: UploadFile = File(...)):
+async def classify_audio(file: UploadFile = File(...), batch_name: str = Form("Lote_Unico")):
     job_id = str(uuid.uuid4())
 
     temp_dir = "/tmp/uploads"
@@ -346,6 +346,7 @@ async def classify_audio(file: UploadFile = File(...)):
             "job_id": job_id,
             "file_path": internal_file_path,
             "original_filename": file.filename,
+            "batch_name": batch_name,
             "created_at": datetime.now().isoformat()
         }
 
@@ -478,6 +479,55 @@ def get_metrics():
         return metrics
 
     except Exception as e:
+        return {"error": str(e)}
+
+@app.post("/v1/reports/export_csv", tags=["Relatórios"],
+         summary="Exportar Resultados de um Lote para CSV",
+         description="Gera um CSV consolidado com base nos jobs do Redis filtrados por batch_name.")
+def export_csv_report(batch_name: str):
+    import json
+    import redis
+    import csv
+    import os
+    from datetime import datetime
+    
+    REDIS_HOST = os.getenv("REDIS_HOST", "redis-service")
+    REDIS_PORT = int(os.getenv("REDIS_PORT", 6379))
+    
+    try:
+        r = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, db=0, decode_responses=True)
+        keys = r.keys("job:*:result")
+        
+        results = []
+        for key in keys:
+            try:
+                res = json.loads(r.get(key))
+                if res.get("batch_name") == batch_name:
+                    results.append(res)
+            except Exception:
+                continue
+
+        if not results:
+            return {"status": "error", "message": f"Nenhum resultado encontrado para o lote '{batch_name}' no banco em cache."}
+            
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        sanitized_batch = "".join(c for c in batch_name if c.isalnum() or c in ('_', '-'))
+        csv_name = f"relatorio_{sanitized_batch}_{timestamp}.csv"
+        csv_path = os.path.join("/app/relatorios", csv_name)
+        
+        os.makedirs(os.path.dirname(csv_path), exist_ok=True)
+        
+        fieldnames = ['arquivo', 'classificacao', 'detalhes', 'transcricao', 'transcricao_original', 'caminho_completo', 'duracao', 'rms', 'is_beep', 'num_speakers', 'trocas_turno']
+        
+        with open(csv_path, 'w', newline='', encoding='utf-8') as csvfile:
+            writer = csv.DictWriter(csvfile, fieldnames=fieldnames, extrasaction='ignore')
+            writer.writeheader()
+            for row in results:
+                writer.writerow(row)
+                
+        return {"status": "success", "message": f"Relatório do lote '{batch_name}' gerado com sucesso!", "csv_name": csv_name}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
         return {"error": str(e)}
 
 

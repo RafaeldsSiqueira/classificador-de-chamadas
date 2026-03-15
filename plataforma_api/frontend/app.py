@@ -331,6 +331,8 @@ def show_upload():
     with tab1:
         st.markdown("##### Envio para Classificação em Lote")
         st.caption("💡 **Dica:** Selecione múltiplos arquivos de uma vez com Ctrl+A no seletor de arquivos.")
+        
+        batch_name = st.text_input("Nome Mestre do Lote (Agrupador)", value="Lote_Unico", help="Agrupe esses arquivos processados sob um único lote (ex: Lote_Recuperacao_01)")
         uploaded_files = st.file_uploader("Arraste seus áudios (.wav, .mp3)", accept_multiple_files=True)
         
         if st.button("Iniciar Processamento", type="primary"):
@@ -354,7 +356,8 @@ def show_upload():
                         
                         # Envia o arquivo para a API
                         files = {"file": (f.name, f.getvalue(), f.type or "audio/wav")}
-                        response = requests.post(f"{API_URL}/v1/classify", files=files, headers=api_headers(), timeout=30)
+                        data = {"batch_name": batch_name}
+                        response = requests.post(f"{API_URL}/v1/classify", files=files, data=data, headers=api_headers(), timeout=30)
                         
                         if response.status_code in (200, 202):
                             job_data = response.json()
@@ -437,6 +440,8 @@ def show_upload():
         st.markdown("##### Processar Pasta Local (Servidor)")
         st.warning("⚠️ O caminho da pasta fornecido abaixo deve ser acessível pelo container Docker do Frontend.")
         folder_path = st.text_input("Caminho absoluto da pasta montada no container:", "/app/gravações_para_analise/teste_humano")
+        batch_name_folder = st.text_input("Nome Mestre do Lote (Para Exportação):", value="Lote_Servidor", help="Defina o nome de identificação desta carga de arquivos.")
+        
         if st.button("Processar Pasta Inteira", type="primary"):
             if not folder_path or not os.path.isdir(folder_path):
                 st.error("Por favor, informe um caminho de pasta válido no servidor.")
@@ -458,7 +463,8 @@ def show_upload():
                         try:
                             with open(filepath, "rb") as f:
                                 files = {"file": (filename, f, "audio/wav")}
-                                response = requests.post(f"{API_URL}/v1/classify", files=files, headers=api_headers(), timeout=30)
+                                data = {"batch_name": batch_name_folder}
+                                response = requests.post(f"{API_URL}/v1/classify", files=files, data=data, headers=api_headers(), timeout=30)
                                 if response.status_code in (200, 202):
                                     sucesso += 1
                                 else:
@@ -734,6 +740,29 @@ def show_reports():
     st.title("📈 Relatórios IA & Qualidade")
     st.markdown("Gere insights executivos usando Gemini/Llama sobre os lotes processados.")
     
+    # Nova seção para Consolidar Lote Aberto
+    with st.expander("📥 Salvar / Consolidar Novo Lote", expanded=False):
+        st.markdown("Após processar seus áudios no painel de **Upload**, digite o nome do Lote fornecido para consolidar as análises num novo CSV para download e revisão.")
+        c1, c2 = st.columns([3, 1])
+        with c1:
+            export_batch_name = st.text_input("Nome Mestre do Lote para Exportação:", value="Lote_Unico", key="export_batch_input")
+        with c2:
+            st.markdown("<br>", unsafe_allow_html=True)
+            if st.button("Gerar CSV do Lote", type="primary", use_container_width=True):
+                with st.spinner("Buscando processamentos e gerando CSV..."):
+                    try:
+                        res = requests.post(f"{API_URL}/v1/reports/export_csv?batch_name={export_batch_name}", headers=api_headers(), timeout=30)
+                        if res.status_code == 200 and res.json().get("status") == "success":
+                            st.success(f"✅ {res.json().get('message')}")
+                            time.sleep(1) # Aguarda gravação em disco e remonta seletor
+                            st.rerun()
+                        else:
+                            st.error(f"Erro: {res.json().get('message', res.text)}")
+                    except Exception as e:
+                        st.error(f"Falha de conexão com a API: {e}")
+    
+    st.markdown("---")
+    
     # Pegando a lista de arquivos reais da pasta do cliente (volume compartilhado ou criado dinamicamente)
     if os.path.exists(RELATORIOS_DIR):
         csv_files = sorted(
@@ -765,6 +794,8 @@ def show_reports():
         st.markdown("<br>", unsafe_allow_html=True)  # Alinha verticalmente com o selectbox
         if st.button("🗑️ Limpar", use_container_width=True, help="Limpar seleção atual"):
             st.session_state['relatorio_selecionado'] = PLACEHOLDER
+            if 'selectbox_csv' in st.session_state:
+                del st.session_state['selectbox_csv']
             st.rerun()
 
     if selected_csv and selected_csv != PLACEHOLDER:
@@ -798,8 +829,13 @@ def show_reports():
                             st.success("✅ Análise Concluída! Relatórios gerados com sucesso.")
                             with st.expander("Ver Logs do AI Reviewer"):
                                 st.code(res.json().get("logs", "Nenhum log retornado."))
-                            # Oferecer download do relatório IA gerado
-                            ai_report_name = selected_csv.replace(".csv", "_relatorio_ia.md")
+                            import re
+                            # Procura a mensagem de sucesso do Python retornando o caminho real do QA Report
+                            logs = res.json().get("logs", "")
+                            match = re.search(r'Relatório QA gerado com sucesso: .*[/\\](.*\.md)', logs)
+                            
+                            ai_report_name = match.group(1) if match else selected_csv.replace(".csv", "_relatorio_ia.md")
+                            
                             ai_report_path = os.path.join(RELATORIOS_DIR, ai_report_name)
                             if os.path.exists(ai_report_path):
                                 with open(ai_report_path, "rb") as ai_file:
@@ -809,6 +845,8 @@ def show_reports():
                                         file_name=ai_report_name,
                                         mime="text/markdown"
                                     )
+                            else:
+                                st.warning(f"Não foi possível localizar o arquivo gerado: {ai_report_name}")
                         else:
                             st.error(f"Erro ao processar relatório IA: {res.text}")
                     except Exception as e:
@@ -826,8 +864,11 @@ def show_reports():
                         st.success("✅ Excel gerado com sucesso!")
                         with st.expander("Ver Logs de Geração"):
                             st.code(result.stdout)
-                        # Oferecer download do Excel gerado
-                        excel_name = selected_csv.replace(".csv", "_auditoria.xlsx")
+                        import re
+                        # Pega o caminho/nome do arquivo que o script imprimiu
+                        match = re.search(r'Relatório Excel gerado com sucesso: .*[/\\](.*\.xlsx)', result.stdout)
+                        excel_name = match.group(1) if match else selected_csv.replace(".csv", "_auditoria.xlsx")
+                        
                         excel_path = os.path.join(RELATORIOS_DIR, excel_name)
                         if os.path.exists(excel_path):
                             with open(excel_path, "rb") as excel_file:
@@ -837,6 +878,8 @@ def show_reports():
                                     file_name=excel_name,
                                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                                 )
+                        else:
+                            st.warning(f"Arquivo não localizado localmente em: {excel_path}")
                     except subprocess.CalledProcessError as e:
                         st.error(f"Erro ao gerar Excel: {e}")
                         with st.expander("Ver Logs de Erro"):
