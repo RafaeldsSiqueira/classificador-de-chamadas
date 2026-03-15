@@ -131,14 +131,26 @@ METADADOS FORENSES (Análise Avançada):
 """
 
         # Prompt melhorado com mais contexto
+        texto_final = text if text.strip() else "[MUDO/RUÍDO - Nenhuma fala isolada detectada pelo filtro]"
+        
+        vad_alert = ""
+        if not text.strip() and forensic_data and forensic_data.get('score', 0) <= -0.15:
+             vad_alert = """
+!!! ATENÇÃO: O TEXTO ESTÁ VAZIO MAS A LINHA ESTÁ ATIVA COM SOBREPOSIÇÃO HUMANA !!!
+O filtro de áudio (VAD) removeu todo o som porque a URA e um HUMANO estavam descrevendo um ruído complexo juntos (Falantes detectados fisicamente).
+Baseado nestes metadados forenses, você DEVE classificar este áudio como HUMANO, pois há interação na linha.
+!!!"""
+
         prompt = f"""
 Você é um auditor especializado em classificação de chamadas telefônicas.
 
 CONTEXTO DO ÁUDIO:
-- Transcrição: "{text}"
+- Transcrição: "{texto_final}"
 - Duração: {duration:.1f}s
 - RMS Médio: {rms:.4f} {"(Áudio ativo)" if rms > 0.01 else "(Baixo volume)"}
 - Beep Detectado: {"Sim" if is_beep else "Não"}
+{forensic_context_str}
+{vad_alert}
 {forensic_context_str}
 
 CONTEXTO HISTÓRICO (RAG):
@@ -565,8 +577,11 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
             print(f"   🔥 force_llm=True detectado - FORÇANDO análise LLM mesmo com classificação prévia")
 
 
-        # Se temos texto e o modo inteligente está ativo, refinamos a classificação
-        if self.llm_enabled and result["transcricao"]:
+        # Se temos texto OU temos um veto forense humano claro (mesmo sem texto do VAD), o LLM deve agir
+        f_score = result.get("forensic_score", 1.0)
+        has_human_physics = f_score <= -0.15 and result.get("num_speakers", 0) > 0
+        
+        if self.llm_enabled and (result["transcricao"] or has_human_physics):
             print(f"   🤖 Enviando para IA analisar contexto...")
                 
             # Usa campos explícitos (sem parsing de string)
