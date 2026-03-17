@@ -91,13 +91,33 @@ http://IP_DO_SERVIDOR:8501
 
 ---
 
-## 🛠️ Guia de Execução e Ferramentas
+## 🛠️ Guia de Execução e Classificação
 
-O sistema possui diferentes scripts para diferentes necessidades. Abaixo explicamos quando usar cada um.
+A forma nativa e sugerida de operar o Classificador agora é **através do Painel Web Visual**. Scripts de terminal foram mantidos apenas para automações avançadas.
 
-### 1. Sistema Completo em Lote (`main.py`) **(Recomendado)**
-> **Use para:** Produção, pastas grandes, uso diário.
-Este é o script principal. Ele detecta automaticamente o número de CPUs, roda em paralelo (rápido), organiza arquivos e gera relatórios Excel com Dashboard.
+> **🤖 Deseja classificar via API (Integração com CRM/Discador)?**
+> Se o seu objetivo é programar um robô ou sistema terceiro para enviar arquivos de áudio automaticamente para classificação (sem usar telas), o sistema possui a rota `POST /v1/classify`. 
+> 
+> 📖 **Veja o guia completo de requisições, JSONs e Códigos de Exemplo em `plataforma_api/docs/MANUAL_API_REST.md`.**
+
+### 1. Classificação de Áudios em Lote (Via Painel Web) 🌟 **(Recomendado)**
+> **Use para:** Produção diária, classificação de pacotes enviados por clientes.
+
+**Como operar:**
+1. Abra o Painel Web ( `http://IP:8501` ) e vá para a aba lateral **⚡ Processamento (Upload)**.
+2. **Arraste e Solte** seus arquivos de áudio (`.wav`, `.mp3`) na caixa principal.
+3. Se desejar agrupar os relatórios depois, insira uma **Tag ou Nome do Lote** (Ex: `Campanha_Retencao_Marco`).
+4. Clique no botão de enviar.
+5. O sistema distribuirá e enfileirará automaticamente as chamadas (Redis) usando inteligência paralela nos bastidores.
+6. Acompanhe a **Barra de Progresso Real-Time** avançar fileira por fileira até o final.
+
+> 💡 **Próximo Passo:** Quando o progresso der 100%, clique no menu lateral em **Relatórios IA & Qualidade** para baixar o Excel da auditoria completo.
+
+---
+
+### 2. Uso Avançado (Terminal Linux): Sistema em Lote (`main.py`)
+> **Use para:** Automações em CRON (servidores na nuvem) ou pastas com dezenas de milhares de áudios brutos.
+Este é o script principal local. Ele detecta automaticamente o número de CPUs, roda em paralelo e organiza arquivos.
 
 **Comando:**
 ```bash
@@ -125,10 +145,10 @@ python3 main.py \
       --resume "relatorios/resultado_lote_20260211.csv"
     ```
 
-### 2. Execução Simples (`src/classifier_llm.py`)
-> **Use para:** Testes rápidos, um único arquivo, debug.
+### 3. Execução Isolada de Teste (`src/classifier_llm.py`)
+> **Use para:** Testes rápidos de diagnóstico, um único arquivo, debug forense.
 
-Este script processa de forma sequencial (um por um). É útil se você quiser ver o log detalhado de cada arquivo na tela.
+Este script processa de forma sequencial (um por um). É útil se você quiser ver o log detalhado "por baixo do capô" na tela.
 
 **Comando:**
 ```bash
@@ -136,8 +156,8 @@ python3 src/classifier_llm.py --input "/caminho/dos/audios" --organize
 ```
 
 
-### 2.1 Execução em Background (Longo Período) 🌙
-> **Use para:** Deixar rodando durante a noite ou fins de semana sem travar seu terminal.
+### 3.1 Execução "Invisível" em Background 🌙
+> **Use para:** Deixar processando durante o fim de semana sem travar seu terminal SSH.
 
 Se você tem muitos arquivos (ex: +10.000), use o comando `nohup` para que o processo continue rodando mesmo se você fechar o terminal ou sua conexão cair.
 
@@ -162,36 +182,33 @@ tail -f logs/processamento.log | grep -v "RuntimeWarning"
 
 
 
-### 3. Manutenção do RAG (`scripts/reconstruir_rag.py`)
-> **Use para:** Atualizar a memória do sistema quando receber novos exemplos de anúncios de operadora.
+### 3. Gestão de Conhecimento RAG (Painel Web) 🧠
+> **Use para:** Ensinar novas vozes de robô à Inteligência Artificial ou corrigir erros de classificação ("Falso Máquina").
+A gestão do cérebro do sistema agora é **100% visual**. Abra o Painel Web (porta `8501`) e vá até a seção inferior **Gestor de RAG**.
 
-**Como funciona a pasta de exemplos:**
-Os áudios aprendidos ficam em: `Audio de atendimento de padrão conhecido/<nome_do_padrao>/`.
-*   **Adicionar Novos:** Basta criar uma nova pasta lá (ex: `padrao_novo_vivo`) e colar os áudios `.wav` dentro dela. Não precisa apagar os antigos! O sistema vai ler **tudo** o que estiver lá (novos e antigos) e reconstruir a memória completa.
+Lá você encontrará 3 ferramentas integradas:
 
-**Comando:**
-```bash
-python3 scripts/reconstruir_rag.py
-```
-*Isso atualiza o arquivo `vector_store.json`, que é o cérebro do sistema.*
+#### 1️⃣ Adicionar Rápido (Incremental)
+*   **Quando usar:** Quando você descobre uma voz de máquina *inédita* (ex: uma nova URA da Vivo) que o sistema classificou como Humano por não conhecer.
+*   **Como usar:**
+    1.  Digite um nome para o padrão (ex: `ura_claro_nova_2026`).
+    2.  Arraste o arquivo de áudio (`.wav` ou `.mp3`) para a caixa de upload.
+    3.  Clique em "Injetar RAG Atual".
+*   **O que acontece:** O sistema cria a pasta física e salva o áudio lá dentro no HD do servidor na mesma hora.
 
-### 4. Auditoria de Padrões (`scripts/limpar_padroes_humanos.py`)
-> **Use para:** Faxina (Remover humanos infiltrados).
+#### 2️⃣ Limpeza de Contaminação
+*   **Quando usar:** Quando a Qualidade (QA) informa que o classificador desligou na cara de alguém porque achou que era Caixa Postal/Máquina, mas na verdade era uma pessoa real murmurando (Falso Máquina). 
+*   **Como usar:**
+    1.  Pegue esses áudios "falsos" que o QA apontou.
+    2.  Arraste o(s) arquivo(s) `.wav` originais para a área de upload.
+    3.  Clique em "Iniciar Higienização".
+*   **O que acontece:** A API caça aquele nome de arquivo exato dentro do banco original de treinamento, o **deleta**, o isola na Quarentena, e **gera na hora um Relatório CSV** contendo o log do expurgo para seu analista baixar.
 
-Se você desconfia que na pasta `Audio de atendimento de padrão conhecido` tem gravações de **pessoas reais** misturadas com robôs (o que estragaria a classificação), use esta ferramenta.
-
-**Como funciona:**
-1.  O script analisa os arquivos da pasta de padrão indicada.
-2.  Se identificar um humano, **REMOVE** o arquivo da pasta original.
-3.  **MOVE** para uma pasta de quarentena: `quarentena_humanos/<nome_do_padrao>/`.
-
-**Comando:**
-```bash
-python3 scripts/limpar_padroes_humanos.py padrao983
-```
-*(Substitua `padrao983` pelo nome da pasta que você quer auditar)*.
-
-*(Substitua `padrao983` pelo nome da pasta que você quer auditar)*.
+#### 3️⃣ Reconstrução Completa
+*   **Quando usar:** **Obrigatório** após usar as Abas 1 ou 2. (Geralmente no fim do expediente).
+*   **Como usar:** Vá na coluna da esquerda, digite a palavra de segurança `reconstruir`, e aperte o botão primário.
+*   **O que acontece:** O sistema sofre "amnésia" do cérebro atual, varre todos os áudios físicos do servidor (que agora estão com os novos padrões da Aba 1 e sem os erros da Aba 2) e recompila a matriz vetorial do zero. 
+*   **⏪ Função Rollback (Botão de Salvação):** Se a reconstrução estragar o sistema, basta apertar o botão "Restaurar Backup (Rollback)" nesta mesma tela. O sistema guardou um `.backup` de segurança e voltará a matriz no exato estado do dia anterior.
 
 ### 5. Limpeza em Massa (`scripts/mass_cleanup.py`) 🌪️
 > **Use para:** Fazer uma faxina geral em **todas** as pastas de robôs conhecidos de uma vez.

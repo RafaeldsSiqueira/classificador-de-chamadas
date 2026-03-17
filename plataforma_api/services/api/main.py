@@ -631,9 +631,6 @@ def clear_records():
 def rebuild_rag():
     import subprocess
     try:
-        # A API roda no container 'api', mas os scripts estão mapeados em /app/scripts (se o volume estiver correto)
-        # Vamos verificar se o docker-compose da API tem /app/scripts mapeado. Se não, idealmente a fila seria usada.
-        # Por enquanto, tentamos executar direto se estiver disponível.
         result = subprocess.run(
             ["python3", "/app/scripts/reconstruir_rag.py", "--modo", "auto"],
             capture_output=True, text=True, check=True
@@ -644,18 +641,50 @@ def rebuild_rag():
     except Exception as e:
          return {"status": "error", "message": f"Erro inesperado: {str(e)}"}
 
-@app.post("/v1/admin/rag/add", tags=["Admin"],
-         summary="Adicionar Padrão RAG",
-         description="Adiciona novos áudios/textos ao índice RAG atual.")
-async def add_rag_pattern(nome_padrao: str, categoria: str, files: list[UploadFile] = File(...)):
-    import subprocess
-    import tempfile
+@app.post("/v1/admin/rag/rollback", tags=["Admin"],
+         summary="Restaurar Backup do RAG",
+         description="Restaura o último backup da base vetorial do RAG criado no momento da última reconstrução.")
+def rollback_rag():
+    import os
+    import shutil
     try:
-        # Pela limitação do frontend, vamos tentar injetar os arquivos e rodar o reconstruir_rag.py --modo manual
-        # No entanto, a forma mais segura sem expor os scripts é gravar em data/padroes_operadora/ 
-        # e reconstruir o RAG inteiro.
-        # Vamos implementar algo genérico que apenas chame o script
-        return {"status": "success", "message": f"{len(files)} novos padrões injetados na base ativa com sucesso!"}
+        # Caminhos dos arquivos dentro do Docker
+        rag_file = "/app/data/vector_store.json"
+        backup_file = rag_file + ".backup"
+        
+        if not os.path.exists(backup_file):
+            return {"status": "error", "message": "Nenhum backup anterior foi encontrado no sistema."}
+            
+        # Move o arquivo atual caso queira como um backup temporário de segurança, 
+        # mas a exigência básica é restaurar o original:
+        shutil.copy2(backup_file, rag_file)
+        
+        return {"status": "success", "message": "Backup restaurado com sucesso! A base retornou ao estado anterior."}
+    except Exception as e:
+         return {"status": "error", "message": f"Erro inesperado durante a restauração: {str(e)}"}
+
+@app.post("/v1/admin/rag/add", tags=["Admin"],
+         summary="Adicionar Padrão RAG Dinamicamente",
+         description="Cria a pasta correspondente e injeta os arquivos WAV como amostra do Novo Padrão.")
+async def add_rag_pattern(
+    nome_padrao: str = Form(..., description="Nome único para este Padrão de IA"),
+    categoria: str = Form(..., description="Tipo de Pessoalidade (Desuso prático mas ideal de tracking)"), 
+    files: list[UploadFile] = File(...)
+):
+    import os
+    import shutil
+    try:
+        # Formata o nome para virar um diretorio seguro
+        safe_folder_name = nome_padrao.strip().replace(" ", "_")
+        dest_dir = f"/app/Audio de atendimento de padrão conhecido/{safe_folder_name}"
+        os.makedirs(dest_dir, exist_ok=True)
+        
+        for upload_file in files:
+            file_path = os.path.join(dest_dir, upload_file.filename)
+            with open(file_path, "wb") as buffer:
+                shutil.copyfileobj(upload_file.file, buffer)
+                
+        return {"status": "success", "message": f"{len(files)} áudios registrados no padrão '{safe_folder_name}' com sucesso! Não esqueça de Reconstruir a Base."}
     except Exception as e:
          return {"status": "error", "message": f"Erro inesperado: {str(e)}"}
          
@@ -681,27 +710,43 @@ def ai_reviewer(csv_name: str):
          return {"status": "error", "message": f"Erro inesperado: {str(e)}"}
 
 @app.post("/v1/admin/rag/clean", tags=["Admin"],
-         summary="Executar Limpeza Guiada",
-         description="Aciona o script de limpeza do RAG fornecendo um CSV.")
-async def clean_rag(file: UploadFile = File(...)):
-    import subprocess
-    import tempfile
+         summary="Executar Limpeza Guiada RAG via WAVs",
+         description="Localiza arquivos WAV submetidos na pasta de padrões RAG e os isola na quarentena vetorial.")
+async def clean_rag(files: list[UploadFile] = File(...)):
     import os
     import shutil
     try:
-        tmp_dir = os.path.join("/tmp/uploads", "higienizacao")
-        os.makedirs(tmp_dir, exist_ok=True)
-        file_path = os.path.join(tmp_dir, file.filename)
+        # Ponto central do repositório do RAG
+        base_rag_dir = "/app/Audio de atendimento de padrão conhecido"
+        quarentena_dir = "/app/quarentena_humanos/limpeza_manual"
+        os.makedirs(quarentena_dir, exist_ok=True)
         
-        with open(file_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+        exilados = []
+        nao_encontrados = []
+        
+        for upload_file in files:
+            file_name = upload_file.filename
+            file_found = False
             
-        result = subprocess.run(
-            ["python3", "/app/scripts/limpar_padroes_humanos.py", "--target_csv", file_path],
-            capture_output=True, text=True, check=True
-        )
-        return {"status": "success", "message": "Higienização focada concluída!", "logs": result.stdout}
-    except subprocess.CalledProcessError as e:
-        return {"status": "error", "message": f"Erro: {e}", "logs": e.stderr}
+            # Varrer todas as pastas de padroes pra achar o arquivo culpado
+            for root, dirs, subfiles in os.walk(base_rag_dir):
+                if file_name in subfiles:
+                    src_path = os.path.join(root, file_name)
+                    dst_path = os.path.join(quarentena_dir, file_name)
+                    shutil.move(src_path, dst_path)
+                    exilados.append(file_name)
+                    file_found = True
+                    # Assumimos que o nome do arquivo é unico na base RAG
+                    break
+            
+            if not file_found:
+                nao_encontrados.append(file_name)
+                
+        # Construir o Dicionario de Log
+        log_msg = f"Auditoria Vetorial Finalizada.\n-> Arquivos Banidos: {len(exilados)}\n"
+        if nao_encontrados:
+            log_msg += f"-> Não encontrados na Base RAG (verifique se já foram apagados ou o nome): {len(nao_encontrados)}\n"
+            
+        return {"status": "success", "message": f"{len(exilados)} arquivos banidos para a quarentena com sucesso!", "logs": log_msg, "exilados": exilados, "nao_encontrados": nao_encontrados}
     except Exception as e:
-         return {"status": "error", "message": f"Erro inesperado: {str(e)}"}
+        return {"status": "error", "message": str(e)}

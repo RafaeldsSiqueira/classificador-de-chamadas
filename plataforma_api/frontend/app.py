@@ -681,66 +681,122 @@ def show_rag_manager():
     
     with tab1:
         st.markdown("#### Inserção Direta na Base")
-        st.write("Adicione novos áudios/padrões diretamente ao índice RAG atual **sem precisar reconstruir** toda a base do zero.")
+        st.write("Adicione novos áudios/padrões diretamente ao índice RAG atual.")
         c1, c2 = st.columns(2)
         with c1:
             nome_padrao = st.text_input("Nome do Padrão (Ex: ura_santander_nova)")
             categoria = st.selectbox("Classificação Esperada", ["ATENDIMENTO DE MÁQUINA", "ANÚNCIO DE OPERADORA", "CLIENTE MUDO"])
         
         with c2:
-            files = st.file_uploader("Áudios de Exemplo (.wav)", accept_multiple_files=True)
+            files_add = st.file_uploader("Áudios de Exemplo (.wav/mp3)", type=["wav", "mp3"], accept_multiple_files=True)
             
-        if st.button("➕ Injetar no RAG Atual", key="btn_add_rag"):
-            if nome_padrao and files:
-                with st.spinner("Processando áudios e atualizando embeddings..."):
-                    time.sleep(2)
-                    st.success(f"✅ {len(files)} novos padrões injetados na base ativa com sucesso!")
-                    st.info("💡 A base foi atualizada instantaneamente. Não é necessário rodar a reconstrução completa.")
+        if st.button("➕ Injetar RAG Atual", key="btn_add_rag"):
+            if nome_padrao and files_add:
+                with st.spinner("Enviando áudios e atualizando base física..."):
+                    try:
+                        # Prepara multiplos arquivos num flat array para o multipart/form-data
+                        files_data = [('files', (f.name, f.getvalue(), 'audio/wav')) for f in files_add]
+                        data_form = {'nome_padrao': nome_padrao, 'categoria': categoria}
+                        res = requests.post(f"{API_URL}/v1/admin/rag/add", headers=api_headers(), data=data_form, files=files_data, timeout=60)
+                        if res.status_code == 200:
+                            st.success(f"✅ Sucesso: {res.json().get('message')}")
+                            st.info("💡 Lembre-se de ir na Aba 3 (Reconstruir Base) no fim do dia para consolidar o novo índice vetorial!")
+                        else:
+                            st.error(f"Erro: {res.text}")
+                    except Exception as e:
+                        st.error(f"Falha de conexão com a API: {e}")
             else:
-                st.error("Preencha o nome do padrão e selecione arquivos.")
+                st.error("Preencha o nome do padrão e selecione arquivos validos (.wav/.mp3).")
                 
     with tab2:
         st.markdown("#### Auditoria e Limpeza Guiada de Falsos Positivos")
-        st.info("Utilize esta aba para enviar um CSV de relatório onde a Inteligência acidentalmente classificou Humanos como 'MÁQUINA' (Falso Positivo). O Sistema vasculhará apenas os áudios apontados no CSV.")
+        st.info("Utilize esta aba de forma isolada sempre que precisar banir Falsos MÁQUINA da base.")
+        st.warning("⚠️ O formato exigido: Arraste os arquivos físicos (.wav/.mp3) coletados nos Falsos da Qualidade.")
         
-        file_to_clean = st.file_uploader("Envie o Relatório CSV com os suspeitos de contaminação:", type=["csv"], key="clean_csv_upload")
+        files_to_clean = st.file_uploader("Arraste Áudios Contaminados (.wav):", type=["wav", "mp3"], accept_multiple_files=True, key="clean_wav_upload")
         
         if st.button("🧹 Iniciar Higienização Guiada", type="secondary"):
-            if file_to_clean:
-                with st.spinner("Analisando arquivos e exilando contaminações..."):
+            if files_to_clean:
+                with st.spinner("Procurando e exilando arquivos da Base Vetorial..."):
                     try:
-                        files = {"file": (file_to_clean.name, file_to_clean.getvalue(), "text/csv")}
-                        res = requests.post(f"{API_URL}/v1/admin/rag/clean", headers=api_headers(), files=files, timeout=300)
+                        files_data = [('files', (f.name, f.getvalue(), 'audio/wav')) for f in files_to_clean]
+                        res = requests.post(f"{API_URL}/v1/admin/rag/clean", headers=api_headers(), files=files_data, timeout=300)
                         if res.status_code == 200 and res.json().get("status") == "success":
-                            st.success("✅ Higienização focada concluída com sucesso!")
-                            st.warning("⚠️ Os áudios humanos foram banidos das pastas alvo. Para aplicar a amnésia vetorial para os próximos processamentos, rode a **Reconstrução Completa** na aba ao lado.")
-                            with st.expander("Ver Logs Genuínos do Script"):
-                                st.code(res.json().get("logs", "Nenhum log retornado."))
+                            payload = res.json()
+                            st.success(payload.get("message", "Contaminações purgadas!"))
+                            st.warning("⚠️ Para aplicar a 'amnésia vetorial' desses áudios aos próximos processamentos, rode a **Reconstrução** na aba 3.")
+                            
+                            with st.expander("Ver Relatório Rápido da Cirurgia"):
+                                st.code(payload.get("logs", "Nenhum log retornado."))
+                                
+                            # Monta o DataFrame dinamico do CSV Relatório para Analista!
+                            exilados = payload.get("exilados", [])
+                            nao_encontrados = payload.get("nao_encontrados", [])
+                            
+                            data_report = []
+                            for f in exilados:
+                                data_report.append({"Arquivo Auditado": f, "Ação Tomada": "Exilado para Quarentena RAG"})
+                            for f in nao_encontrados:
+                                data_report.append({"Arquivo Auditado": f, "Ação Tomada": "Mantido (Não Existia na Base)"})
+                                
+                            if data_report:
+                                import pandas as pd
+                                df_report = pd.DataFrame(data_report)
+                                csv = df_report.to_csv(index=False).encode('utf-8')
+                                st.download_button(
+                                    label="📊 Baixar Relatório de Higienização (CSV) para o Analista",
+                                    data=csv,
+                                    file_name="relatorio_higienizacao_RAG.csv",
+                                    mime="text/csv",
+                                    type="primary"
+                                )
+                                
                         else:
                             st.error(f"Erro ao executar limpeza: {res.text}")
                     except Exception as e:
                         st.error(f"Falha de conexão: {e}")
             else:
-                st.warning("⚠️ Envie um arquivo CSV válido antes de prosseguir.")
+                st.warning("⚠️ Envie pelo menos 1 arquivo .wav válido antes de prosseguir.")
                 
     with tab3:
-        st.markdown("#### Reconstruir Base do Zero")
-        st.error("⚠️ Atenção: Isso apaga o índice atual e recria lendo TODOS os arquivos da pasta `data/padroes/`.")
-        st.write("Isso é necessário após a limpeza de contaminação (Aba 2) ou caso o índice esteja corrompido.")
-        st.write("Script: `scripts/reconstruir_rag.py --modo auto`")
+        st.markdown("#### Reconstruir ou Restaurar Base Principal")
+        st.write("A função Principal de Criação. Ela é totalmente independente das abas anteriores e garante que a rede neural seja esculpida baseada no estado atual do HD.")
+        st.error("⚠️ Atenção: Isso apaga o índice atual e recria lendo TODOS os arquivos físicos novamente das pastas de padrões.")
         
-        if st.button("🔄 Iniciar Reconstrução Completa", type="primary"):
-            with st.spinner("Solicitando reconstrução ao servidor. Isso pode demorar..."):
-                try:
-                    res = requests.post(f"{API_URL}/v1/admin/rag/rebuild", headers=api_headers(), timeout=300)
-                    if res.status_code == 200:
-                        st.success("Base de Conhecimento Reconstruída com Sucesso! 🚀")
-                        with st.expander("Ver Logs da Reconstrução"):
-                            st.code(res.json().get("logs", "Sem logs."))
-                    else:
-                        st.error(f"Erro: {res.text}")
-                except Exception as e:
-                    st.error(f"Falha de conexão com a API: {e}")
+        col_rebuild, col_rollback = st.columns(2)
+        
+        with col_rebuild:
+            st.markdown("##### 🔄 Nova Reconstrução")
+            st.info("O sistema **faz um backup automático** da versão anterior.")
+            confirmacao_str = st.text_input("Digite a palavra **reconstruir** abaixo:", key="rag_rebuild_confirmacao")
+            btn_disabled = confirmacao_str.strip().lower() != "reconstruir"
+            
+            if st.button("Iniciar Reconstrução Completa", type="primary", disabled=btn_disabled):
+                with st.spinner("Solicitando reconstrução ao servidor. Isso pode demorar (O backup de segurança será feito)..."):
+                    try:
+                        res = requests.post(f"{API_URL}/v1/admin/rag/rebuild", headers=api_headers(), timeout=300)
+                        if res.status_code == 200:
+                            st.success("Base Reconstruída! 🚀 Backup anterior salvo.")
+                            with st.expander("Ver Logs"):
+                                st.code(res.json().get("logs", "Sem logs."))
+                        else:
+                            st.error(f"Erro: {res.text}")
+                    except Exception as e:
+                        st.error(f"Falha de conexão: {e}")
+                        
+        with col_rollback:
+            st.markdown("##### ⏪ Restaurar Backup Antigo")
+            st.write("Se alguém fez uma reconstrução que quebrou a base ou apagou coisas importantes, você pode dar Ctrl+Z resgatando o backup anterior.")
+            if st.button("Restaurar Backup (Rollback)", type="secondary"):
+                with st.spinner("Desfazendo última Reconstrução..."):
+                    try:
+                        res = requests.post(f"{API_URL}/v1/admin/rag/rollback", headers=api_headers(), timeout=30)
+                        if res.status_code == 200 and res.json().get("status") == "success":
+                            st.success(f"✅ {res.json().get('message')}")
+                        else:
+                            st.error(f"❌ {res.json().get('message')}")
+                    except Exception as e:
+                        st.error(f"Falha de conexão com a API: {e}")
 def show_reports():
     st.title("📈 Relatórios IA & Qualidade")
     st.markdown("Gere insights executivos usando Gemini/Llama sobre os lotes processados.")
