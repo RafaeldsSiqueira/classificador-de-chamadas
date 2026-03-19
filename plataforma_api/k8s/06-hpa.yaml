@@ -1,0 +1,74 @@
+# ==============================================================================
+# 📈 CONCEITO KUBERNETES #8: HORIZONTAL POD AUTOSCALER (HPA)
+# ==============================================================================
+# O HPA monitora métricas dos Pods e escala para cima/baixo automaticamente.
+#
+# Como funciona no seu caso:
+#   1. Você tem 1 Worker rodando.
+#   2. O cliente envia 200 áudios de uma vez — fila Redis explode.
+#   3. O Worker está com CPU em 90% (acima do threshold de 70%).
+#   4. HPA detecta isso e instancia 2, 3, 4... até 5 Workers em paralelo.
+#   5. Fila processa mais rápido, CPU baixa, HPA remove Workers extras.
+#
+# Benefícios para o seu negócio:
+#   - Você paga só pelo que usa (em cloud)
+#   - Sem configuração manual — acontece sozinho
+#   - SLA (tempo de resposta) garantido mesmo em picos de campanha
+#
+# Pré-requisito:
+#   metrics-server precisa estar instalado no cluster:
+#   kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+#   (No Minikube: `minikube addons enable metrics-server`)
+# ==============================================================================
+
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: classificador-worker-hpa
+  namespace: classificador          # ← CORRIGIDO: namespace classificador (estava "default")
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: classificador-worker     # Aponta para o Worker do Whisper
+  minReplicas: 1                   # Sempre 1 Worker acordado (pronto para processar)
+  maxReplicas: 5                   # Máximo 5 Workers em paralelo (5x mais rápido no pico)
+  metrics:
+    # Escala quando CPU média dos Workers passar de 70%
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70   # De 80% para 70% = mais reativo a picos
+    # Escala também por memória (Whisper usa muita RAM)
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80
+
+---
+# ==============================================================================
+# BONUS: HPA para a API também (para picos de requisições de classificação)
+# ==============================================================================
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: classificador-api-hpa
+  namespace: classificador
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: classificador-api
+  minReplicas: 2                   # Mínimo 2 (Alta Disponibilidade sempre ativa)
+  maxReplicas: 8                   # Máximo 8 APIs em paralelo para rajadas de requests
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60   # API escala mais cedo (é mais leve, resposta rápida)

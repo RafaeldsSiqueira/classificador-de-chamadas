@@ -44,17 +44,22 @@ Se a coluna **metodo** mostrar `IA: ...`, significa que o áudio era complexo e 
 
 ---
 
-## ⚠️ Instalação e Migração para Novo Servidor
+## ⚠️ Instalação e Implantação (v4.1+)
 
-Se você precisar **reinstalar o sistema** ou **mudar de servidor**, siga o guia completo:
+O sistema pode ser implantado de três formas, dependendo da sua necessidade:
 
-📖 **`plataforma_api/docs/GUIA_MIGRACAO_PRODUCAO.md`** — Passo a passo completo de instalação com Docker.
+1.  **🚀 Docker Compose (Recomendado/Padrão):** Ideal para servidores VPS ou Dedicados simples. Tudo roda em containers isolados.
+2.  **🚢 Kubernetes (Avançado):** Ideal para clusters de alta disponibilidade com auto-scaling do Worker.
+3.  **🥉 Local (Scripts):** Para desenvolvedores realizando testes rápidos ou debug.
 
-**Resumo rápido:**
-1. Clone o repositório na nova máquina
-2. Copie `.env.example` → `.env` e preencha suas chaves
-3. `cd plataforma_api && docker compose up -d`
-4. Aguarde o download dos modelos (~10-20 min no primeiro boot)
+📖 **Roteiro Passo-a-Passo:** [Guia de Migração e Produção](file:///home/rafael/meu_classificador/plataforma_api/docs/GUIA_MIGRACAO_PRODUCAO.md) — Contém as instruções para os 3 níveis acima.
+
+**Resumo para Novo Servidor:**
+1. Envie o pacote `.zip` gerado pelo `preparar_producao.sh` para a nova máquina.
+2. Copie `.env.example` → `.env` e preencha suas chaves API.
+3. **Para Docker:** `cd plataforma_api && docker compose up -d`
+4. **Para Kubernetes:** `./scripts/deploy_minikube.sh`
+5. Aguarde o download dos modelos (~10-20 min no primeiro boot em máquinas s/ internet rápida).
 
 > **Token HuggingFace:** Obrigatório para diarização. Gere em [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) e adicione ao `.env` como `HF_TOKEN=hf_...`
 
@@ -315,3 +320,13 @@ Ao limpar os padrões, se o sistema classifica algo como "ROBÔ" mas percebe car
 
 **Resultado:**
 Isso recupera cerca de **15-20%** de chamadas humanas que seriam descartadas incorretamente, sem que você precise fazer nada. O processo é automático dentro da limpeza em massa.
+
+### 7. Índice de Confiança do RAG (Similaridade Vetorial) 🧲
+> **Problema:** Áudios com sinal fraco geram erros de transcrição bizarros do Whisper (ex: *"Dexe ocel roquado"* em vez de *"Deixe seu recado"*). A comparação de texto exata reprovaria e classificaria erradamente.
+> **Solução:** Tolerância Semântica!
+
+Nós utilizamos uma tecnologia vetorial matemática (`Sentence Transformers`) que ignora palavras erradas e extrai o "Significado" da frase.
+No motor central (`src/classifier.py`), existe o parâmetro de Confiança/Similaridade configurado para perdoar essas falhas:
+*   `threshold = 0.62` (62% de Similaridade de Cosseno).
+
+Isso significa que o banco de Padrões Conhecidos (RAG) aceita até **38% de destruição sonora/fonética** na gravação. Contanto que a IA veja "62% de essência" de uma Caixa Postal da Vivo ali dentro, o sistema perdoa os erros ortográficos do Whisper e decreta que a ligação *É UMA MÁQUINA CONHECIDA*.

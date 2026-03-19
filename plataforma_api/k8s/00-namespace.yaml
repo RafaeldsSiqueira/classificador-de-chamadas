@@ -1,0 +1,23 @@
+# ==============================================================================
+# 📦 CONCEITO KUBERNETES #1: NAMESPACE
+# ==============================================================================
+# O que é: Um "envelope" lógico que isola os recursos do seu projeto.
+# Analogia: É como criar uma "empresa dentro da empresa". Todos os seus
+# serviços (API, Worker, Redis, Frontend) ficarão DENTRO deste namespace.
+#
+# Vantagens:
+#   - Isolamento: `kubectl get pods` mostra só os seus pods
+#   - Permissões: Você pode dar acesso só a este namespace para um dev junior
+#   - Organização: Em um cluster compartilhado, cada time tem seu namespace
+#
+# Sem Namespace → recursos vão para o "default" (confuso em produção).
+# Com Namespace → `kubectl get all -n classificador` mostra apenas o seu sistema.
+# ==============================================================================
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: classificador
+  labels:
+    project: classificador-de-chamadas
+    version: "4.1"

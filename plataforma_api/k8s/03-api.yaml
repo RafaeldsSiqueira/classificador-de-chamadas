@@ -1,0 +1,115 @@
+# ==============================================================================
+# 🚀 CONCEITO KUBERNETES #5: DEPLOYMENT + SERVICE + PROBES de Saúde
+# ==============================================================================
+# A API Gateway é o coração do sistema. Ela recebe as requisições externas e
+# as enfileira no Redis para o Worker processar.
+#
+# Novos conceitos neste arquivo:
+#
+# 1. envFrom (vs env individual):
+#    Em vez de copiar variável por variável, usamos `envFrom` para injetar
+#    TODOS os valores de um ConfigMap ou Secret de uma vez no container.
+#    É como `source .env` no Linux.
+#
+# 2. livenessProbe:
+#    k8s bate nesta URL a cada 30s. Se retornar erro, o Pod é REINICIADO.
+#    → "Está vivo? Se não, mata e cria de novo."
+#
+# 3. readinessProbe:
+#    k8s bate nesta URL antes de mandar tráfego para o Pod.
+#    → "Está pronto para receber chamadas? Se não, não mando tráfego ainda."
+#    Isso evita que durante o carregamento do modelo (30s) o Pod já receba
+#    requisições e retorne erro para o usuário.
+#
+# 4. Service (ClusterIP para interno + porta 8000):
+#    A API fica com IP interno para o Frontend e externo via Ingress (depois).
+# ==============================================================================
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: classificador-api
+  namespace: classificador
+  labels:
+    app: classificador-api
+    component: api-gateway
+spec:
+  replicas: 2        # 2 réplicas = Alta Disponibilidade. Se 1 cair, o outro responde.
+  selector:
+    matchLabels:
+      app: classificador-api
+  template:
+    metadata:
+      labels:
+        app: classificador-api
+    spec:
+      containers:
+        - name: api
+          image: meu-classificador-api:latest   # Imagem gerada pelo Dockerfile.api
+          imagePullPolicy: IfNotPresent         # Usa cache local (bom para Minikube)
+          ports:
+            - containerPort: 8000
+          # Injeta TODAS as variáveis do ConfigMap como env vars
+          envFrom:
+            - configMapRef:
+                name: app-config
+          # Injeta as variáveis individuais do Secret
+          env:
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: gemini-api-key
+            - name: GROQ_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: groq-api-key
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: hf-token
+            - name: API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: api-key
+          # Probe: Verifica se o container está VIVO (reinicia se falhar)
+          livenessProbe:
+            httpGet:
+              path: /               # Rota raiz do FastAPI (HealthCheck)
+              port: 8000
+            initialDelaySeconds: 20  # Aguarda 20s para o FastAPI inicializar
+            periodSeconds: 30
+            failureThreshold: 3
+          # Probe: Verifica se o container está PRONTO para receber tráfego
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "512Mi"       # API é leve (não carrega modelos)
+              cpu: "250m"
+            limits:
+              memory: "1Gi"
+              cpu: "500m"
+
+---
+# Service ClusterIP da API (acesso interno para o Frontend e Ingress)
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-service
+  namespace: classificador
+spec:
+  type: ClusterIP          # Interno ao cluster. O Ingress vai expor externamente.
+  selector:
+    app: classificador-api
+  ports:
+    - protocol: TCP
+      port: 8000
+      targetPort: 8000

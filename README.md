@@ -1,14 +1,23 @@
-# 🎯 Classificador de Chamadas v3.3
+# 🎯 Classificador de Chamadas v4.1 (Plataforma Web & API)
 
-Sistema inteligente de classificação automática de chamadas telefônicas usando **Whisper Large-v3-Turbo**, **RAG** (Retrieval Augmented Generation) e **LLM** (Google Gemini 2.5 Flash + Groq).
+Sistema inteligente de roteamento e auditoria automática de chamadas telefônicas usando **Whisper Large-v3-Turbo**, **RAG semântico** e **Agentes LLM** (Google Gemini 2.5 Flash / Groq).
 
 [![Python](https://img.shields.io/badge/Python-3.12+-blue.svg)](https://python.org)
-[![Whisper](https://img.shields.io/badge/Whisper-Large--v3--Turbo-green.svg)](https://github.com/openai/whisper)
+[![FastAPI](https://img.shields.io/badge/FastAPI-API_REST-009688.svg)](https://fastapi.tiangolo.com)
+[![Streamlit](https://img.shields.io/badge/Streamlit-Web_Panel-FF4B4B.svg)](https://streamlit.io)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ---
 
-## ✨ Novidades v3.3 (Fevereiro 2026)
+## ✨ Novidades v4.1 (Março 2026)
+
+🌐 **Painel de Operação Web** - Streamlit completo com upload drag-and-drop e Player Visual
+🔌 **API REST Assíncrona** - Endpoints FastAPI para disparo de triagem via CRM (`/v1/classify`)
+🧠 **Gestão Visual do Conhecimento (RAG)** - Injeção e purgação de áudios em quarentena com 1 clique
+⚡ **Triagem Síncrona** - Rota para URAs de Tempo Real (`/v1/audio/triage`) respondendo em 2s
+📊 **Relatório Dinâmico de IA** - Baixe o Excel massivo e Markdown interpretativo direto do Dashboard
+
+### Novidades v3.3 / v3.4 (Fevereiro 2026):
 
 ⚡ **Processamento Paralelo** - N-1 workers automáticos (Rule of 70%)  
 🧠 **RAG Turbo Mode** - Pula diarização se confiança > 60% (2x mais rápido)  
@@ -82,10 +91,12 @@ Classifica automaticamente gravações de chamadas em **6 categorias**:
 │ RAG Search      │
 │ (Cache Local)   │
 └────────┬────────┘
+       │  (Vetorização Semântica)
+       ├────▶ Confiança (SCORE) > 63%? ────▶ ✅ Padrão Conhecido (PULA DIARIZAÇÃO)
+       │      (Perdoa até 37% de erros       (Economia máxima de tempo e CPU)
+       │       de transcrição do Whisper)
        │
-       ├────▶ SCORE > 0.63? ────▶ ✅ Padrão Conhecido (PULA DIARIZAÇÃO)
-       │          (Sim)                   (Economia de tempo)
-       │ (Não)
+       │ (Não bateu o RAG)
        ▼
 ┌─────────────────┐     ┌──────────────────┐
 │ Diarização      │────▶│ Contagem Falantes│
@@ -115,16 +126,14 @@ URAs que rodam mensagens perfeitamente idênticas a uma pessoa, como _"se você 
 
 O sistema agora usa **TODOS os núcleos da CPU** alocando N-1 Workers automaticamente, processando múltiplos áudios em paralelo de forma transparente.
 
-### 3. Executando o Classificador (v3.3)
+### 3. Executando o Classificador 
 
-O método recomendado é usar o **Processamento Paralelo** via `main.py`:
+O método recomendado agora é usar o **Painel Web (Streamlit)** para subir arquivos ou usar a integração de **API REST**.
 
+**Para operar manualmente no Terminal (Avançado):**
 ```bash
 # Processar uma pasta inteira (Python detecta workers automaticamente)
-python3 scripts/processamento_lote.py --pasta "/caminho/para/audios" --organize
-
-# Opcional: Definir workers manualmente
-python3 scripts/processamento_lote.py --pasta "/caminho/para/audios" --workers 10
+python3 main.py --pasta "/caminho/para/audios" --organize
 ```
 
 **Performance Real:**
@@ -161,73 +170,40 @@ curl -X POST "http://localhost:8000/v1/audio/triage" \
 2. **Higienização de Mailing On-the-Fly:** Enviar rajadas de áudios curtos para limpar bases de "caixa postal" antes de subir campanhas ativas.
 3. **Auditoria de Qualidade em Linha:** Confirmar se o "Alô" gravado pelo sistema bate com o que o operador relatou em tempo real.
 
+
+## 🚀 Opções de Deploy e Instalação
+
+Escolha a forma que melhor se adapta à sua infraestrutura:
+
+### 🥉 Nível 1: Instalação Manual (Desenvolvimento / Debug)
+Ideal para desenvolvedores que querem rodar scripts diretamente no terminal Python.
+1.  `python3 -m venv venv && source venv/bin/activate`
+2.  `pip install -r requirements.txt`
+3.  `cp .env.example .env` (preencha suas chaves)
+4.  Execute: `python src/classifier_llm.py --input amostras/`
+
+### 🥈 Nível 2: Docker Compose (Servidor Único / Produção Simples)
+**Recomendado para VPS ou Servidor Dedicado.** Isola o sistema e gerencia dependências (Redis, API, Worker, Frontend) sozinho.
+1.  `cd plataforma_api`
+2.  `docker-compose up --build -d`
+3.  Acesse: `http://localhost:8501` (Painel) | `http://localhost:8000/docs` (API)
+
+### 🥇 Nível 3: Kubernetes (Escalabilidade Enterprise / Clusters)
+**v4.1+** — Ideal para clusters com auto-scaling e alta disponibilidade. O script "Zero-Click" derruba a barreira do "na minha máquina funciona".
+1.  `chmod +x scripts/deploy_minikube.sh`
+2.  `./scripts/deploy_minikube.sh`
+3.  **Benefícios:** Auto-scaling dos Workers Whisper (CPU/RAM) e roteamento via Ingress.
+
 ---
 
-## 🚀 Quick Start
-
-### 1. Instalação
-
+## 🛠️ Guia de Migração para Novo Servidor
+Se você estiver mudando de máquina, use nosso script de empacotamento que limpa o lixo e leva apenas o essencial:
 ```bash
-# Clone o repositório
-git clone git@github.com:RafaeldsSiqueira/classificador-de-chamadas.git
-cd classificador-de-chamadas
-
-# Crie ambiente virtual
-python3 -m venv venv
-source venv/bin/activate  # Linux/Mac
-# ou
-venv\Scripts\activate  # Windows
-
-# Instale dependências
-pip install -r requirements.txt
-
-# Configure as APIs
-cp .env.example .env
-nano .env  # Adicione suas chaves
+# Na máquina de origem:
+bash plataforma_api/scripts/preparar_producao.sh
+# Isso gera um .zip pronto para o novo servidor.
 ```
-
-### 2. Configure as APIs
-
-Edite `.env`:
-
-```bash
-# Google Gemini (Principal)
-GEMINI_API_KEY=sua_chave_gemini_aqui
-
-# Groq (Fallback - Opcional)
-GROQ_API_KEY=sua_chave_groq_aqui
-
-# HuggingFace (Obrigatório para Diarização - v3.3)
-# Aceitar licença no portal da HuggingFace: https://huggingface.co/pyannote/speaker-diarization-community-1
-HF_TOKEN=seu_token_huggingface_write
-```
-
-**Como obter as chaves:**
-- Gemini: https://makersuite.google.com/app/apikey
-- Groq: https://console.groq.com/keys
-
-### 3. Teste Rápido
-
-```bash
-# Processar uma pasta de gravações
-python src/classifier_llm.py \
-    --input "amostras/gravações" \
-    --output "resultados.csv" \
-    --organize
-
-# --organize: Separa arquivos por classificação em pastas
-```
-
-**Resultado:**
-```
-✅ 100 gravações processadas em 45 minutos
-📊 Relatório: relatorios/Relatorio_Auditoria_TIMESTAMP.xlsx
-📁 Organizadas em: analise_completa_TIMESTAMP/
-   ├── atendimento_de_padrao_conhecido/  (40 arquivos)
-   ├── atendimento_de_maquina/           (30 arquivos)
-   ├── ligacao_muda/                     (20 arquivos)
-   └── ...
-```
+📖 Leia mais no: [Guia de Migração e Produção](file:///home/rafael/meu_classificador/plataforma_api/docs/GUIA_MIGRACAO_PRODUCAO.md)
 
 ---
 
@@ -393,14 +369,12 @@ self.rag_threshold_direct = 0.70  # De 0.62 para 0.70
 
 ---
 
-## 🔮 Roadmap
+## 🔮 Roadmap Futuro
 
-### v4.0 (Março 2026)
-- [ ] Active Learning (feedback loop)
-- [ ] Clustering automático de padrões
-- [ ] API REST para integração externa
-- [ ] Dashboard web interativo (Streamlit/React)
-- [ ] Fine-tuning do Whisper para sotaques regionais
+### v4.2+ (Q2 2026)
+- [ ] Active Learning (feedback loop orgânico das classificações)
+- [ ] Clustering Automático de Padrões Acústicos
+- [ ] Fine-tuning Lora do Whisper-Turbo para sotaques regionais extremos
 
 ---
 

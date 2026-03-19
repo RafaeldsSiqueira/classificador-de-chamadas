@@ -154,3 +154,24 @@ Se você quiser levar *apenas* a imagem compilada (sem o código fonte `src/`), 
 3.  Usar `image: ...` em vez de `build: ...`.
 
 **Recomendação:** Use o método de cópia de pasta (descrito acima). É mais robusto para manutenção.
+
+---
+
+## 🚢 6. Deploy Avançado (Kubernetes)
+
+A partir da **v4.1**, o sistema suporta orquestração via Kubernetes para alta disponibilidade e auto-scaling.
+
+**Quando usar K8s vs Docker?**
+-   **Docker Compose:** Ideal para 1 servidor único (VPS, Dedicado). Simples de gerenciar.
+-   **Kubernetes:** Ideal para clusters, escalabilidade automática de Workers (Whisper) e tolerância a falhas.
+
+### Como realizar o Deploy k8s:
+1. Siga o Passo 1 deste guia para enviar o `.zip` para o servidor de controle (Master).
+2. Descompacte e configure o `.env`.
+3. Certifique-se de que o **kubectl** e **minikube** (ou seu cluster real) estão instalados.
+4. Execute o script de automação:
+   ```bash
+   chmod +x scripts/deploy_minikube.sh
+   ./scripts/deploy_minikube.sh
+   ```
+5. Para detalhes técnicos de cada manifesto, leia: `plataforma_api/k8s/README.md`.
