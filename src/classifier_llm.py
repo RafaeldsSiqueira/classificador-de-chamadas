@@ -149,7 +149,6 @@ CONTEXTO DO ÁUDIO:
 - Duração: {duration:.1f}s
 - RMS Médio: {rms:.4f} {"(Áudio ativo)" if rms > 0.01 else "(Baixo volume)"}
 - Beep Detectado: {"Sim" if is_beep else "Não"}
-{forensic_context_str}
 {vad_alert}
 {forensic_context_str}
 
@@ -393,9 +392,12 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                         if "RAG HIT" in detalhes_upper or "RAG SEMANTIC MATCH" in detalhes_upper:
                              print(f"   🚫 RAG HIT cancelado pelo Forense.")
                              result["classificacao"] = "INCERTO (RAG VETADO)"
-                    
                     elif score >= 0.4:
-                         result["detalhes"] += " [Confirmado Robô pelo Forense]"
+                         print(f"   🤖 FORENSE VETOU HUMANO! Confirmado ROBÔ (Score {score:.2f}). Bypass LLM.")
+                         result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
+                         result["detalhes"] += f" [VETO FORENSE: Máquina Confirmada (Score {score:.2f})]"
+                         result["force_llm"] = False
+                         should_skip = True
 
                 except Exception as e:
                     print(f"   ⚠️ Erro na análise forense: {e}")
@@ -496,12 +498,12 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
             # Não define método aqui pois vai para LLM
             print(f"   🔍 RAG Near-Miss detectado - FORÇANDO análise via LLM")
         
-        # LÓGICA SOLICITADA: Se for HUMANO, força LLM para garantir
-        if "HUMANO" in classification_upper:
-            print(f"   🛡️ HUMANO detectado - FORÇANDO verificação via LLM (Double Check)")
+        # LÓGICA SOLICITADA: Se for HUMANO, força LLM para garantir (Double Check)
+        # MAS, se o forense já vetou como MÁQUINA absoluta, NÃO reavaliamos para evitar que o LLM estrague.
+        if "HUMANO" in classification_upper and not (result.get("forensic_score", 0) >= 0.4):
+            print(f"   🛡️ HUMANO detectado (Sem Veto Máquina) - FORÇANDO verificação via LLM (Double Check)")
             result["force_llm"] = True
             should_skip = False
-        
         
         # NOVO: Verifica se há flag force_llm (edge cases que DEVEM passar pelo LLM)
         force_llm = result.get("force_llm", False)
@@ -636,6 +638,15 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                     # 4.3 Pós-processamento Inteligente (Resgate de Limbo)
                     cat_ia = final_result.get("categoria", "OUTRO")
                     
+                    # Garantia Absolute Pós-LLM: Se o Forense disse que é Robô (score altíssimo acústico),
+                    # jamais podemos confiar no LLM se ele insistir em HUMANO só porque o texto era bonito.
+                    if cat_ia == "HUMANO" or "HUMANO" in cat_ia:
+                        f_score = result.get("forensic_score", 0.0)
+                        if f_score >= 0.35:
+                            print(f"   🛑 CORREÇÃO PÓS-IA: LLM votou HUMANO, mas o áudio é fisicamente SINTÉTICO (Score {f_score:.2f}). Revertendo para MÁQUINA.")
+                            final_result["categoria"] = "ATENDIMENTO DE MÁQUINA"
+                            final_result["razao"] = f"LLM disse Humano, mas VETO FORENSE prevalece (Score {f_score:.2f} > 0.35 indica robô/URA). " + final_result.get("razao", "")
+
                     # Se a IA disse "OUTRO" (ou seja, não entendeu nada), tentamos salvar com regras de sinal
                     if cat_ia == "OUTRO":
                         # Usa campo explícito (sem parsing)

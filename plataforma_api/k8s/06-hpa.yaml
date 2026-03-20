@@ -32,22 +32,18 @@ spec:
     kind: Deployment
     name: classificador-worker     # Aponta para o Worker do Whisper
   minReplicas: 1                   # Sempre 1 Worker acordado (pronto para processar)
-  maxReplicas: 5                   # Máximo 5 Workers em paralelo (5x mais rápido no pico)
+  maxReplicas: 5                   # Até 5 Workers simultâneos em picos de carga
   metrics:
     # Escala quando CPU média dos Workers passar de 70%
+    # NOTA: Memória removida como métrica — o Whisper Large usa ~4GB após carregar
+    # (sempre acima de qualquer limite razoável), então memória não é indicador de carga.
+    # O CPU é o indicador correto: sobe quando o Worker está processando ativamente.
     - type: Resource
       resource:
         name: cpu
         target:
           type: Utilization
-          averageUtilization: 70   # De 80% para 70% = mais reativo a picos
-    # Escala também por memória (Whisper usa muita RAM)
-    - type: Resource
-      resource:
-        name: memory
-        target:
-          type: Utilization
-          averageUtilization: 80
+          averageUtilization: 70   # 70% de CPU = Worker ocupado = hora de escalar
 
 ---
 # ==============================================================================

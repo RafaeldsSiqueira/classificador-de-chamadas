@@ -1,7 +1,68 @@
-# 🔌 Manual de Integração da API REST (v4.0)
+# 🔌 Manual de Integração da API REST (v4.2)
 
-Este manual descreve como utilizar a API do **Classificador de Chamadas** em outros sistemas (CRM, Discadores, ERPs, etc). 
-A API foi construída em FastAPI, é totalmente assíncrona e foi desenhada para processamento em lote ou requisições individuais.
+Este manual descreve como utilizar a API do **Classificador de Chamadas** em outros sistemas (CRM, Discadores, ERPs, etc).
+A API foi construída em FastAPI, é totalmente assíncrona e foi desenhada para processamento individual ou em lote.
+
+---
+
+## 🏗️ Arquitetura do Sistema — Como Tudo se Conecta
+
+Antes de integrar, é fundamental entender que a API **não classifica sozinha**. Ela é o **portão de entrada** de uma arquitetura em 3 camadas:
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│  SEU CRM / DISCADOR / FRONTEND                               │
+│  (Envia o áudio via POST /v1/classify)                       │
+└────────────────────────┬─────────────────────────────────────┘
+                         │  ① Recebe arquivo, cria job_id,
+                         ▼     salva na fila
+┌──────────────────────────────────────────────────────────────┐
+│  API GATEWAY  (FastAPI na porta 8000)                        │
+│  • Autenticação (X-API-Key)                                  │
+│  • Enfileiramento e gestão de jobs                           │
+│  • Endpoints de consulta e administração                     │
+└────────────────────────┬─────────────────────────────────────┘
+                         │  ② Salva job na fila
+                         ▼
+┌──────────────────────────────────────────────────────────────┐
+│  REDIS  (Fila de Mensagens)                                  │
+│  • Armazena os jobs pendentes                                │
+│  • Persiste resultados até consulta                          │
+└────────────────────────┬─────────────────────────────────────┘
+                         │  ③ Worker pega o job
+                         ▼
+┌──────────────────────────────────────────────────────────────┐
+│  💓 WORKER  (O Coração da Aplicação)                         │
+│  • Transcrição com Whisper Large v3                          │
+│  • Análise espectral (RMS, Spectral Rolloff, ZCR)            │
+│  • Diarização (quantos falantes?)                            │
+│  • RAG: compara com padrões conhecidos                       │
+│  • LLM (Groq/Gemini): verifa e classifica                    │
+│  • Salva resultado de volta no Redis                         │
+└────────────────────────┬─────────────────────────────────────┘
+                         │  ④ Resultado disponível
+                         ▼
+┌──────────────────────────────────────────────────────────────┐
+│  SEU CRM  faz polling GET /v1/jobs/{job_id}                  │
+│  e recebe: classificacao, transcricao, confiança, etc.       │
+└──────────────────────────────────────────────────────────────┘
+```
+
+### O que o CRM/Discador precisaria implementar?
+
+Para integrar um **sistema externo** (CRM, Discador, ERP) com este classificador, o fluxo mínimo necessário é:
+
+| Passo | Ação | Endpoint |
+|---|---|---|
+| 1 | Enviar o áudio logo após a ligação terminar | `POST /v1/classify` |
+| 2 | Guardar o `job_id` retornado | — |
+| 3 | Consultar a cada 3-5s até status `completed` | `GET /v1/jobs/{job_id}` |
+| 4 | Ler o campo `classificacao` do resultado | — |
+| 5 | *(Opcional)* Para lotes rápidos, usar modo síncrono | `POST /v1/audio/triage` |
+
+> **⚡ Modo Síncrono vs Assíncrono:**
+> - **Assíncrono** (`/v1/classify` + polling): ideal para lotes grandes, não trava o CRM.
+> - **Síncrono** (`/v1/audio/triage`): retorna direto em 1-6s, mas só recomendado para URA em tempo real — não escala para centenas de arquivos simultâneos.
 
 ---
 
@@ -11,7 +72,7 @@ Todas as requisições para a API exigem o envio de um **Header obrigatório** d
 `X-API-Key: sua_chave_secreta`
 
 **Onde eu encontro a minha chave?**
-A chave secreta é definida pelo administrador do sistema no arquivo `.env` (variável `API_KEY`) localizado na raiz do servidor (`plataforma_api/.env`). 
+A chave secreta é definida pelo administrador do sistema no arquivo `.env` (variável `API_SECRET_KEY`) localizado na raiz do servidor.
 
 Se o arquivo não existir ou não possuir essa variável configurada, o sistema adotará por padrão uma chave rígida de segurança hardcoded interna para evitar acessos anônimos. Peça a chave ao mantenedor do servidor antes de integrar.
 
@@ -20,6 +81,7 @@ Se o arquivo não existir ou não possuir essa variável configurada, o sistema 
 ## 🚀 Endpoints Principais
 
 A API principal roda na porta `8000` (ex: `http://localhost:8000`).
+
 
 ### 1. Enviar Áudio para Classificação
 **`POST /v1/classify`**
@@ -91,6 +153,8 @@ curl -X GET "http://localhost:8000/v1/jobs/job_1708453201_ligacao_cliente.wav" \
 
 Retorna as estatísticas consolidadas de tudo que já foi processado pela API. Útil para montar dashboards externos (Metabase, Power BI, Grafana).
 
+> **🆕 Persistência Híbrida:** A partir da v4.2, este endpoint agrega dados de **duas fontes**: a memória Redis (jobs recentes) e os arquivos CSV físicos gravados em `/app/relatorios` (histórico permanente). Isso garante que as métricas sobrevivam a reinicializações do servidor.
+
 **Exemplo de Resposta (JSON):**
 ```json
 {
@@ -98,19 +162,10 @@ Retorna as estatísticas consolidadas de tudo que já foi processado pela API. �
   "categories": {
     "HUMANO (Atendimento)": 350,
     "MÁQUINA (Voicemail/URA)": 500,
-    "LIGAÇÃO MUDA": 150,
-    "CLIENTE MUDO": 40,
-    "ANÚNCIO DE OPERADORA": 10
+    "LIGAÇÃO MUDA": 150
   },
-  "rag_patterns": {
-    "vivo_caixa_postal": 200,
-    "claro_ura_cobranca": 150
-  },
-  "top_rag_patterns": {
-    "vivo_caixa_postal": 200,
-    "claro_ura_cobranca": 150,
-    "tim_fora_de_area": 50
-  }
+  "rag_patterns": { "vivo_caixa_postal": 200 },
+  "top_rag_patterns": { "vivo_caixa_postal": 200 }
 }
 ```
 
@@ -131,19 +186,31 @@ Retorna os áudios processados recentemente, com suporte a paginação `limit` e
     "classificacao": "LIGAÇÃO MUDA",
     "transcricao": "[Silêncio]",
     "status": "completed"
-  },
-  {
-    "arquivo": "audio_124.wav",
-    "classificacao": "ATENDIMENTO HUMANO",
-    "transcricao": "Alô, pois não?",
-    "status": "completed"
   }
 ]
 ```
 
 ---
 
-### 5. Classificação Síncrona (Tempo Real)
+### 5. Stream de Áudio para o Player (Auditoria)
+**`GET /v1/audio/play/{filename}`**
+
+> **🆕 Endpoint novo** — Serve como backend de streaming para o Player de Áudio da aba "Auditoria & Player". Recebe apenas o **nome do arquivo** (sem o caminho completo) e localiza o áudio procurando automaticamente em múltiplos diretórios configurados no servidor.
+
+*   **Parâmetro de rota:** `filename` — nome do arquivo (ex: `ligacao_001.wav`)
+*   **Resposta:** Stream de bytes (`audio/wav` ou `audio/mp3`) para reprodução inline no browser.
+*   **Fallback:** Se o arquivo for `.WAV` ADPCM (formato de discador que o browser rejeita), a API converte automaticamente para PCM antes de servir.
+
+**Exemplo de Requisição:**
+```bash
+curl -X GET "http://localhost:8000/v1/audio/play/ligacao_001.wav" \
+     -H "X-API-Key: sua_chave_secreta_aqui" \
+     --output saida.wav
+```
+
+---
+
+### 6. Classificação Síncrona (Tempo Real)
 **`POST /v1/audio/triage`**
 
 Diferente do `/classify` que entra em fila (Assíncrono), este endpoint **trava a requisição** até o áudio ser processado e devolve o resultado imediato (Síncrono). Útil para URA em tempo real que precisa da resposta para decidir o fluxo da ligação.
@@ -157,7 +224,7 @@ Diferente do `/classify` que entra em fila (Assíncrono), este endpoint **trava 
 
 As rotas sob a namespace `/v1/admin/...` são exclusivas para gerir a memória do sistema (RAG) e os relatórios em lote corporativos.
 
-### 6. Injetar Conhecimento no RAG (Incremental)
+### 7. Injetar Conhecimento no RAG (Incremental)
 **`POST /v1/admin/rag/add`**
 Adiciona novos arquivos `.wav` diretamente nas pastas de matriz humana e avisa o sistema.
 *   **Parâmetros (Form-Data):**
@@ -165,19 +232,28 @@ Adiciona novos arquivos `.wav` diretamente nas pastas de matriz humana e avisa o
     *   `categoria`: Ex: `ATENDIMENTO DE MÁQUINA` ou `CLIENTE MUDO`
     *   `files`: Lista de arquivos `UploadFile` (.wav ou .mp3).
 
-### 7. Higienização Cirúrgica do RAG (Remover Falsos)
+### 8. Higienização Cirúrgica do RAG (Remover Falsos)
 **`POST /v1/admin/rag/clean`**
 Purga áudios da base histórica se foram identificados como contaminações cruzadas (Humanos infiltrados ou vice-versa).
 *   **Parâmetros (Form-Data):**
     *   `files`: Áudios suspeitos a serem limpos. A IA identifica pelo nome original e remove da vetorização, devolvendo no JSON quais foram exilados da máquina.
+*   **Resposta:** Inclui a coluna `origem` indicando de qual pasta/padrão o arquivo foi removido.
 
-### 8. Reconstrução Vetorial / Rollback
+### 9. Reconstrução Vetorial / Rollback
 **`POST /v1/admin/rag/rebuild`**
-Consolida todas as injeções e higienizações acima e cria uma nova memória matriz. *(Leva 1-2 minutos)*.
+Consolida todas as injeções e higienizações acima e cria uma nova memória matriz lendo os arquivos locais. *(Leva 1-2 minutos)*.
+
 **`POST /v1/admin/rag/rollback`**
 Restaura o backup exato do estado do dia anterior.
 
-### 9. Download de Arquivos e Execução de Relatórios
+> #### ⚠️ RESET TOTAL (Wipe Database do Zero)
+> Caso você deseje apagar a memória do RAG completamente e começar sem nenhum áudio treinado:
+> 1. Apague todos os arquivos físicos do servidor rodando dentro do container da API:
+>    `kubectl exec deployment/classificador-api -n classificador -- sh -c 'rm -rf "/app/Audio de atendimento de padrão conhecido"/*'`
+> 2. Pelo Dashboard Web (Aba 3 de Gestão de Conhecimento), clique em **"Iniciar Reconstrução Completa"**.
+> 3. O sistema varrerá a pasta (agora vazia) e criará um `vector_store.json` virginal, zerando a memória do sistema.
+
+### 10. Download de Arquivos e Execução de Relatórios
 **`POST /v1/admin/relatorios/review`**
 Desperta a Inteligência Artificial (LLM Geral) para ler todos os metadados do lote atual e escrever uma tese/conclusão de qualidade (`.md`).
 **`POST /v1/reports/export_csv`**
@@ -187,13 +263,19 @@ Lista todos os Relatórios `Lotes_Unicos` (Markdown e Excel) finalizados gravado
 **`GET /v1/admin/reports/download/{filename}`**
 Permite ao CRM do cliente fazer o download binário remoto do arquivo especificado.
 
-### 10. Governança de Cache (Manutenção de Fila)
+### 11. Governança de Cache (Manutenção de Fila)
 **`DELETE /v1/admin/queue`**
 Esvazia a fila de processamento atual do Redis. Cancela tudo que estava pendente.
+
 **`DELETE /v1/admin/records`**
-Limpa a tabela visual do frontend e zera o Redis de processos já concluídos no dia corrente.
+> **🆕 Atualizado v4.2 — Reset Total de Histórico:**
+> Zera o Dashboard e a aba de Auditoria realizando limpeza em **dois níveis**:
+> 1. **Redis:** Remove todos os registros `job:*:result` da memória.
+> 2. **Disco Físico:** Apaga todos os arquivos `.csv` da pasta `/app/relatorios` (volume persistente).
+> Isso garante que o motor de Métricas Híbrido (`/v1/metrics`) não recupere dados antigos, permitindo análise limpa de novos grupos de áudios.
 
 ---
+
 
 ## 💻 Como integrar em outro sistema (Exemplo em Python)
 

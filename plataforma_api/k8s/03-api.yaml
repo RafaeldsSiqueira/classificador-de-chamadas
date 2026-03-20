@@ -90,6 +90,13 @@ spec:
               port: 8000
             initialDelaySeconds: 15
             periodSeconds: 10
+          volumeMounts:
+            - name: uploads-storage
+              mountPath: /tmp/uploads
+            - name: data-storage
+              mountPath: /app/data
+            - name: relatorios-storage
+              mountPath: /app/relatorios
           resources:
             requests:
               memory: "512Mi"       # API é leve (não carrega modelos)
@@ -97,6 +104,16 @@ spec:
             limits:
               memory: "1Gi"
               cpu: "500m"
+      volumes:
+        - name: uploads-storage
+          persistentVolumeClaim:
+            claimName: uploads-pvc
+        - name: data-storage
+          persistentVolumeClaim:
+            claimName: rag-data-pvc
+        - name: relatorios-storage
+          persistentVolumeClaim:
+            claimName: relatorios-pvc
 
 ---
 # Service ClusterIP da API (acesso interno para o Frontend e Ingress)

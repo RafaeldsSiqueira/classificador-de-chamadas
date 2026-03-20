@@ -21,6 +21,27 @@ API_SECRET_KEY = os.getenv("API_SECRET_KEY", "")
 DATA_DIR = "/app/data" # Volume montado
 RELATORIOS_DIR = "/app/relatorios"
 
+# Inicialização de Estado Global
+if 'active_jobs' not in st.session_state:
+    st.session_state['active_jobs'] = [] # Lista de dicionários: {'job_id': str, 'filename': str, 'status': str, 'batch': str}
+
+def update_job_list(job_id, filename, status, batch="Lote_Unico"):
+    """Adiciona ou atualiza um job na lista de acompanhamento global."""
+    for job in st.session_state['active_jobs']:
+        if job['job_id'] == job_id:
+            job['status'] = status
+            return
+    st.session_state['active_jobs'].insert(0, {
+        'job_id': job_id, 
+        'filename': filename, 
+        'status': status, 
+        'batch': batch,
+        'time': time.strftime("%H:%M:%S")
+    })
+    # Limita a lista de histórico recente a 20 itens
+    if len(st.session_state['active_jobs']) > 20:
+        st.session_state['active_jobs'].pop()
+
 def api_headers():
     """Retorna os headers HTTP com a chave de autenticação configurada."""
     h = {}
@@ -238,11 +259,7 @@ def show_dashboard():
     with c1:
         st.subheader("Distribuição por Categoria")
         if not cats:
-            # Fallback se não tiver dados ou API offline
-            df_dist = pd.DataFrame({
-                'Categoria': ['Aguardando Dados'],
-                'Quantidade': [1]
-            })
+            st.info("Nenhum áudio classificado ainda. Aguardando novos processamentos.")
         else:
             df_dist = pd.DataFrame({
                 'Categoria': list(cats.keys()),
@@ -265,64 +282,60 @@ def show_dashboard():
             }
             df_dist['Categoria'] = df_dist['Categoria'].map(lambda x: nome_curto.get(x, x))
         
-        # Cores ajustadas para os nomes curtos
-        colors = {
-            'Máquina': '#663399',   
-            'URA/Voicemail': '#5D00A3', 
-            'Padrão Conhecido': '#9370DB',
-            'Humano': '#00C851',                  
-            'Atendimento Humano': '#007E33',     
-            'Cliente Mudo': '#FFBB33',            
-            'Ligação Muda': '#33B5E5',             
-            'Anúncio Op.': '#FF4444',     
-            'Outros': '#888888',             
-            'Aguardando Dados': '#2D2638'          
-        }
-        
-        fig = px.pie(df_dist, values='Quantidade', names='Categoria', hole=0.5,
-                     color='Categoria', color_discrete_map=colors, height=350)
-        
-        # Force percentages inside and horizontal, place legend at the bottom
-        fig.update_traces(
-            textposition='inside', 
-            textinfo='percent',
-            insidetextorientation='horizontal',
-            textfont=dict(size=14, color='white')
-        )
-        fig.update_layout(
-            showlegend=True, 
-            legend=dict(
-                orientation="h", 
-                yanchor="top", 
-                y=-0.1, 
-                xanchor="center", 
-                x=0.5, 
-                font=dict(size=11, color="white")
-            ),
-            margin=dict(t=20, b=50, l=20, r=20),
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)"
-        )
-        st.plotly_chart(fig, use_container_width=True)
+            # Cores ajustadas para os nomes curtos
+            colors = {
+                'Máquina': '#663399',   
+                'URA/Voicemail': '#5D00A3', 
+                'Padrão Conhecido': '#9370DB',
+                'Humano': '#00C851',                  
+                'Atendimento Humano': '#007E33',     
+                'Cliente Mudo': '#FFBB33',            
+                'Ligação Muda': '#33B5E5',             
+                'Anúncio Op.': '#FF4444',     
+                'Outros': '#888888'
+            }
+            
+            fig = px.pie(df_dist, values='Quantidade', names='Categoria', hole=0.5,
+                         color='Categoria', color_discrete_map=colors, height=350)
+            
+            # Force percentages inside and horizontal, place legend at the bottom
+            fig.update_traces(
+                textposition='inside', 
+                textinfo='percent',
+                insidetextorientation='horizontal',
+                textfont=dict(size=14, color='white')
+            )
+            fig.update_layout(
+                showlegend=True, 
+                legend=dict(
+                    orientation="h", 
+                    yanchor="top", 
+                    y=-0.1, 
+                    xanchor="center", 
+                    x=0.5, 
+                    font=dict(size=11, color="white")
+                ),
+                margin=dict(t=20, b=50, l=20, r=20),
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)"
+            )
+            st.plotly_chart(fig, use_container_width=True)
         
     with c2:
         top_rag = metrics.get("top_rag_patterns", {})
         if not top_rag:
-            df_rag = pd.DataFrame({
-                'Padrão': ['Nenhum padrão detectado ainda'],
-                'Recorrência': [0]
-            })
+            st.info("Nenhum padrão RAG identificado.")
         else:
             df_rag = pd.DataFrame({
                 'Padrão': list(top_rag.keys()),
                 'Recorrência': list(top_rag.values())
             })
-        
-        fig2 = px.bar(df_rag, x='Recorrência', y='Padrão', orientation='h', height=350,
-                      color='Recorrência', color_continuous_scale=['#4B0082', '#9370DB'])
-        
-        fig2.update_layout(yaxis={'categoryorder':'total ascending'}, coloraxis_showscale=False)
-        st.plotly_chart(clean_plot(fig2), use_container_width=True)
+            
+            fig2 = px.bar(df_rag, x='Recorrência', y='Padrão', orientation='h', height=350,
+                          color='Recorrência', color_continuous_scale=['#4B0082', '#9370DB'])
+            
+            fig2.update_layout(yaxis={'categoryorder':'total ascending'}, coloraxis_showscale=False)
+            st.plotly_chart(clean_plot(fig2), use_container_width=True)
 def show_upload():
     st.title("🚀 Central de Processamento")
     
@@ -379,15 +392,18 @@ def show_upload():
                                         if state == "completed":
                                             progress_bar.progress(100)
                                             progress_text.success(f"Finalizado: {status_data.get('message', 'Classificação salva com sucesso!')}")
+                                            update_job_list(job_id, f.name, "Concluído", batch_name)
                                             sucesso += 1
                                             break
                                         elif state == "failed":
                                             progress_bar.progress(100)
                                             progress_text.error(f"Falha: {status_data.get('error', 'Erro desconhecido')}")
+                                            update_job_list(job_id, f.name, "Falha", batch_name)
                                             erros += 1
                                             break
                                         elif state == "processing":
                                             progress_text.text("Analisando Voz e IA...")
+                                            update_job_list(job_id, f.name, "Processando", batch_name)
                                             # Spoofs progress from 40 to 90
                                             current_p = 40 + min(50, retry * 2)
                                             progress_bar.progress(current_p)
@@ -431,9 +447,48 @@ def show_upload():
             if fila_len == 0:
                 st.success("✅ Fila vazia — Worker em standby.")
             else:
-                st.info(f"⏳ {fila_len} áudio(s) sendo processados pelo Worker pesado na GPU/CPU.")
+                st.info(f"⏳ {fila_len} áudio(s) aguardando processamento na fila Redis.")
+            
+            st.markdown("---")
+            st.markdown("##### 🕵️ Acompanhamento de Processamento (Jobs Reais)")
+            st.caption("Abaixo você vê o status dos últimos arquivos enviados, mesmo que mude de aba.")
+            
+            if not st.session_state['active_jobs']:
+                st.write("Nenhum job recente no histórico desta sessão.")
+            else:
+                for job in st.session_state['active_jobs']:
+                    c_job1, c_job2, c_job3 = st.columns([2, 5, 2])
+                    with c_job1:
+                        st.write(f"`{job['time']}`")
+                    with c_job2:
+                        st.write(f"**{job['filename']}**")
+                        st.caption(f"Lote: {job['batch']} | ID: {job['job_id'][:8]}...")
+                    with c_job3:
+                        if job['status'] == "Processando":
+                            st.warning("⏳ Processando")
+                        elif job['status'] == "Concluído":
+                            st.success("✅ Concluído")
+                        elif job['status'] == "Falha":
+                            st.error("❌ Falha")
+                        else:
+                            st.info(f"⚪ {job['status']}")
+                
+                if st.button("🔄 Atualizar Status de Todos", type="secondary"):
+                    for job in st.session_state['active_jobs']:
+                        if job['status'] not in ["Concluído", "Falha"]:
+                            try:
+                                s_res = requests.get(f"{API_URL}/v1/jobs/{job['job_id']}", headers=api_headers(), timeout=2)
+                                if s_res.status_code == 200:
+                                    s_data = s_res.json()
+                                    state = s_data.get("status")
+                                    if state == "completed": job['status'] = "Concluído"
+                                    elif state == "failed": job['status'] = "Falha"
+                                    elif state == "processing": job['status'] = "Processando"
+                            except: pass
+                    st.rerun()
+
         except Exception as e:
-            st.warning("⚠️ Não foi possível conectar ao Redis a partir da interface (O Worker continua trabalhando normalmente no backend).")
+            st.warning("⚠️ Não foi possível conectar ao Redis a partir da interface.")
             st.metric("Sistema de Enfileiramento", "Offline p/ Leitura", "Background OK")
 
     with tab3:
@@ -513,12 +568,12 @@ def show_audit():
     if filtro_cat != "Todas":
         calls = [c for c in calls if filtro_cat.upper() in c.get('cat', '').upper()]
 
-    # 2. Busca textual (ID, filename, transcrição)
+    # 2. Busca textual (ID, filename, transcrição str segura)
     if busca:
         calls = [c for c in calls if
-                 busca in c.get('id', '').lower() or
-                 busca in c.get('filename', '').lower() or
-                 busca in c.get('transcript', '').lower()]
+                 busca in str(c.get('id', '') or '').lower() or
+                 busca in str(c.get('filename', '') or '').lower() or
+                 busca in str(c.get('transcript', '') or '').lower()]
 
     # 3. Ordenação
     if ordenar_por == "Duração (Decrescente)":
@@ -732,10 +787,12 @@ def show_rag_manager():
                             # Monta o DataFrame dinamico do CSV Relatório para Analista!
                             exilados = payload.get("exilados", [])
                             nao_encontrados = payload.get("nao_encontrados", [])
-                            
                             data_report = []
-                            for f in exilados:
-                                data_report.append({"Arquivo Auditado": f, "Ação Tomada": "Exilado para Quarentena RAG"})
+                            for item in exilados:
+                                arquivo = item.get("arquivo", item) if isinstance(item, dict) else item
+                                origem = item.get("origem", "Desconhecida") if isinstance(item, dict) else "Desconhecida"
+                                acao = f"Exilado da pasta: {origem}"
+                                data_report.append({"Arquivo Auditado": arquivo, "Ação Tomada": acao})
                             for f in nao_encontrados:
                                 data_report.append({"Arquivo Auditado": f, "Ação Tomada": "Mantido (Não Existia na Base)"})
                                 

@@ -439,47 +439,93 @@ Ideal para alimentar dashboards externos (Power BI, Grafana, Metabase).
 def get_metrics():
     import json
     import redis
+    import csv
+    import glob
 
     REDIS_HOST = os.getenv("REDIS_HOST", "redis-service")
     REDIS_PORT = int(os.getenv("REDIS_PORT", 6379))
+    RELATORIOS_DIR = "/app/relatorios"
 
+    categories = {}
+    rag_patterns = {}
+    seen_files = set()
+
+    # FONTE 1: Redis (jobs recentes em tempo real)
     try:
         r = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, db=0, decode_responses=True)
         keys = r.keys("job:*:result")
-
-        metrics = {
-            "total_processed": len(keys),
-            "categories": {},
-            "rag_patterns": {}
-        }
-
         for key in keys:
             try:
                 result = json.loads(r.get(key))
-                # Compatível com worker: usa 'classificacao' (worker) e fallback 'classificacao_final' (legacy)
+                filename = result.get("arquivo") or result.get("original_filename", "")
+                if filename:
+                    seen_files.add(filename)
                 cat = result.get("classificacao") or result.get("classificacao_final", "DESCONHECIDO")
-
-                if cat not in metrics["categories"]:
-                    metrics["categories"][cat] = 0
-                metrics["categories"][cat] += 1
-
-                # RAG: chave 'padrao_rag' (worker) ou 'rag_pattern_id' (legacy)
+                categories[cat] = categories.get(cat, 0) + 1
                 padrao = result.get("padrao_rag") or result.get("rag_pattern_id")
                 if padrao:
-                    if padrao not in metrics["rag_patterns"]:
-                        metrics["rag_patterns"][padrao] = 0
-                    metrics["rag_patterns"][padrao] += 1
-
+                    rag_patterns[padrao] = rag_patterns.get(padrao, 0) + 1
             except Exception:
                 continue
+    except Exception:
+        pass
 
-        sorted_rag = dict(sorted(metrics["rag_patterns"].items(), key=lambda item: item[1], reverse=True)[:5])
-        metrics["top_rag_patterns"] = sorted_rag
+    # FONTE 2: CSVs físicos de relatórios (histórico permanente, sobrevive a restarts)
+    try:
+        csv_files = glob.glob(f"{RELATORIOS_DIR}/**/*.csv", recursive=True) + \
+                    glob.glob(f"{RELATORIOS_DIR}/*.csv")
+        for csv_path in csv_files:
+            try:
+                with open(csv_path, "r", encoding="utf-8") as f:
+                    reader = csv.DictReader(f)
+                    for row in reader:
+                        # Normaliza o nome do arquivo (vários formatos de CSV)
+                        filename = row.get("arquivo") or row.get("Arquivo") or ""
+                        if filename and filename in seen_files:
+                            continue  # Evita duplicatas com Redis
+                        if filename:
+                            seen_files.add(filename)
 
-        return metrics
+                        # Detecta a classificação em múltiplos formatos de CSV:
+                        # 1. Formato Worker: coluna 'classificacao'
+                        # 2. Formato Auditoria Humana: coluna 'nova_classificacao' ou 'classificacao_original'
+                        # 3. Formato Auditoria RAG: coluna 'veredicto' (ROBÔ? / HUMANO)
+                        cat = (row.get("classificacao") or
+                               row.get("Classificação") or
+                               row.get("nova_classificacao") or
+                               row.get("classificacao_original") or
+                               row.get("classificacao_final") or "")
 
-    except Exception as e:
-        return {"error": str(e)}
+                        # Normaliza o veredicto da auditoria RAG para categorias padrão
+                        if not cat:
+                            veredicto = row.get("veredicto", "")
+                            if "ROBÔ" in str(veredicto).upper() or "ROBO" in str(veredicto).upper():
+                                cat = "ATENDIMENTO DE MÁQUINA"
+                            elif "HUMANO" in str(veredicto).upper():
+                                cat = "ATENDIMENTO HUMANO"
+
+                        if cat:
+                            categories[cat] = categories.get(cat, 0) + 1
+
+                        padrao = row.get("padrao_rag") or row.get("Padrão RAG") or row.get("rag_pattern_id") or row.get("padrao", "")
+                        if padrao and str(padrao).strip() and str(padrao).strip() != "nan":
+                            rag_patterns[padrao] = rag_patterns.get(padrao, 0) + 1
+            except Exception:
+                continue
+    except Exception:
+        pass
+
+
+    total = sum(categories.values())
+    sorted_rag = dict(sorted(rag_patterns.items(), key=lambda item: item[1], reverse=True)[:5])
+
+    return {
+        "total_processed": total,
+        "categories": categories,
+        "rag_patterns": rag_patterns,
+        "top_rag_patterns": sorted_rag
+    }
+
 
 @app.post("/v1/reports/export_csv", tags=["Relatórios"],
          summary="Exportar Resultados de um Lote para CSV",
@@ -610,20 +656,42 @@ def clear_queue():
 
 @app.delete("/v1/admin/records", tags=["Admin"],
          summary="Limpar Histórico de Classificações",
-         description="Remove todos os resultados de `job:*:result` do Redis. Zera o Dashboard e a aba de Auditoria.")
+         description="Remove resultados do Redis e apaga CSVs físicos de relatórios gravados para realmente zerar o Dashboard.")
 def clear_records():
     import redis
+    import glob
+    import os
     REDIS_HOST = os.getenv("REDIS_HOST", "redis-service")
     REDIS_PORT = int(os.getenv("REDIS_PORT", 6379))
+    RELATORIOS_DIR = "/app/relatorios"
     
+    deleted_redis = 0
+    deleted_csvs = 0
+
+    # 1. Limpa o Redis
     try:
         r = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, db=0, decode_responses=True)
         keys = r.keys("job:*:result")
         if keys:
             r.delete(*keys)
-        return {"status": "success", "message": f"{len(keys)} registros de auditoria apagados. Dashboard zerado."}
+            deleted_redis = len(keys)
     except Exception as e:
-        return {"status": "error", "message": str(e)}
+        print(f"Erro ao limpar Redis: {e}")
+
+    # 2. Limpa os CSVs físicos para zerar de fato o motor híbrido das métricas
+    try:
+        csv_files = glob.glob(f"{RELATORIOS_DIR}/**/*.csv", recursive=True) + glob.glob(f"{RELATORIOS_DIR}/*.csv")
+        for f in csv_files:
+            try:
+                os.remove(f)
+                deleted_csvs += 1
+            except Exception:
+                pass
+    except Exception as e:
+        print(f"Erro ao limpar CSVs: {e}")
+
+    return {"status": "success", "message": f"Base zerada: {deleted_redis} registros Redis e {deleted_csvs} relatórios CSV apagados."}
+
 
 @app.post("/v1/admin/rag/rebuild", tags=["Admin"],
          summary="Reconstruir Base de Conhecimento RAG",
@@ -734,7 +802,10 @@ async def clean_rag(files: list[UploadFile] = File(...)):
                     src_path = os.path.join(root, file_name)
                     dst_path = os.path.join(quarentena_dir, file_name)
                     shutil.move(src_path, dst_path)
-                    exilados.append(file_name)
+                    
+                    folder_name = os.path.basename(root)
+                    exilados.append({"arquivo": file_name, "origem": folder_name})
+                    
                     file_found = True
                     # Assumimos que o nome do arquivo é unico na base RAG
                     break

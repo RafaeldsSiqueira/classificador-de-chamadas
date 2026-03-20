@@ -73,14 +73,16 @@ kubectl create secret generic app-secrets \
   -n classificador \
   --dry-run=client -o yaml | kubectl apply -f -
 
-# 6. Apply da Infraestrutura
+# 6. Apply da Infraestrutura (na ordem correta de dependências)
 echo "🏗️  Erguendo Arquitetura..."
-kubectl apply -f plataforma_api/k8s/01-configmap.yaml
-kubectl apply -f plataforma_api/k8s/02-redis.yaml
-kubectl apply -f plataforma_api/k8s/03-api.yaml
-kubectl apply -f plataforma_api/k8s/04-worker.yaml
-kubectl apply -f plataforma_api/k8s/05-frontend.yaml
-kubectl apply -f plataforma_api/k8s/06-hpa.yaml
+kubectl apply -f plataforma_api/k8s/01-configmap.yaml        # Variáveis de ambiente
+kubectl apply -f plataforma_api/k8s/02-redis.yaml            # Redis + PVC Redis
+kubectl apply -f plataforma_api/k8s/02-shared-storage.yaml  # PVCs compartilhados (uploads, relatorios, rag-data)
+kubectl apply -f plataforma_api/k8s/03-api.yaml              # API Gateway
+kubectl apply -f plataforma_api/k8s/04-worker.yaml           # Worker Whisper
+kubectl apply -f plataforma_api/k8s/05-frontend.yaml         # Frontend Streamlit + Ingress
+kubectl apply -f plataforma_api/k8s/06-hpa.yaml              # Auto-scaling (API: até 8x, Worker: até 5x)
+
 
 echo ""
 echo "================================================================="
