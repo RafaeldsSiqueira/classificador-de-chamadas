@@ -40,6 +40,29 @@ try:
 except Exception:
     pass # Ignora se a funcionalidade não existir (Torch antigo)
 
+# PATCH 3: AudioDecoder "NameError" (Torchaudio 2.4+)
+# Algumas versões do Pyannote referenciam AudioDecoder que foi movido/removido.
+try:
+    import torchaudio
+    if not hasattr(torchaudio, "AudioDecoder"):
+        # Tenta injetar o AudioDecoder de volta para o namespace onde o pyannote procura
+        try:
+            from torchaudio.io import AudioReader as AudioDecoder
+            torchaudio.AudioDecoder = AudioDecoder
+        except ImportError:
+            # Se nem o AudioReader existir, cria um dummy para evitar o crash de Nome
+            class DummyAudioDecoder:
+                def __init__(self, *args, **kwargs): pass
+                @property
+                def metadata(self): return None
+            torchaudio.AudioDecoder = DummyAudioDecoder
+    # Injeta também no builtins para garantir visibilidade global
+    import builtins
+    if not hasattr(builtins, "AudioDecoder"):
+        builtins.AudioDecoder = torchaudio.AudioDecoder
+except Exception:
+    pass
+
 # ==============================================================================
 
 from pyannote.audio import Pipeline
