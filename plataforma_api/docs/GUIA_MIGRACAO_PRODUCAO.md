@@ -54,9 +54,20 @@ USE_GPU=false
 
 Com os arquivos copiados e o `.env` criado, abra o terminal na pasta `meu_classificador` e rode:
 
-### Passo 3.1: Instalar Docker (Se não tiver)
-*   **Ubuntu/Linux:** `curl -fsSL https://get.docker.com | sh`
-*   **Windows:** Instale o "Docker Desktop".
+### Passo 3.1: Preparar o Solo (Instalar Docker e Utilitários)
+
+Se a sua VM for nova (Ubuntu ou Debian), você precisará instalar o motor Docker e as ferramentas básicas de compactação antes de rodar o deploy:
+
+1.  **Instalar Docker, Unzip e Curl:**
+    ```bash
+    sudo apt update && sudo apt install docker.io unzip curl -y
+    ```
+2.  **Configurar Permissões (Opcional, mas Recomendado):**
+    Para rodar o deploy sem precisar de `sudo` o tempo todo:
+    ```bash
+    sudo usermod -aG docker $USER
+    ```
+    *Obs: Após rodar este comando, você precisará sair e entrar novamente (ou reiniciar a sessão SSH/VPN) para que a permissão surta efeito.*
 
 ### Passo 3.2: Subir o Sistema
 Navegue até a pasta da API onde está o `docker-compose.yml`:
@@ -175,3 +186,66 @@ A partir da **v4.1**, o sistema suporta orquestração via Kubernetes para alta 
    ./scripts/deploy_minikube.sh
    ```
 5. Para detalhes técnicos de cada manifesto, leia: `plataforma_api/k8s/README.md`.
+
+---
+
+## 🚀 7. Passo a Passo: Suporte a GPU NVIDIA (Alta Performance)
+
+Se o seu servidor de destino possuir uma placa de vídeo NVIDIA, siga este roteiro exato para garantir que o sistema utilize a aceleração por hardware (Whisper/Pyannote ficarão até 10x mais rápidos).
+
+### Passo 7.1: Preparar o Servidor (Host)
+O Docker sozinho não "enxerga" a placa de vídeo. Você precisa instalar os drivers no Ubuntu e o Toolkit da NVIDIA:
+
+1.  **Instalar Drivers NVIDIA:**
+    ```bash
+    sudo apt update
+    sudo apt install nvidia-driver-535 -y  # Ou a versão recomendada para sua placa
+    ```
+2.  **Instalar o NVIDIA Container Toolkit:**
+    ```bash
+    sudo apt install nvidia-container-toolkit -y
+    sudo systemctl restart docker
+    ```
+
+### Passo 7.2: Configurar as Variáveis (`.env`)
+No seu arquivo `.env`, altere o parâmetro de GPU para habilitar a lógica interna de processamento:
+```ini
+USE_GPU=true
+```
+
+### Passo 7.3: Habilitar Hardware no Docker Compose
+Se estiver usando o Docker Compose simples, adicione estas linhas no serviço `worker` dentro do seu `plataforma_api/docker-compose.yml`:
+
+```yaml
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+```
+
+### Passo 7.4: Validar a Aceleração
+Após subir o sistema com `docker compose up -d`, verifique se o Worker está usando a GPU consultando os logs:
+```bash
+docker logs -f call-classifier-worker
+```
+*Procure por mensagens como "PyTorch: Using CUDA" ou "Whisper: Device set to cuda".*
+
+```
+
+### Passo 7.5: Suporte a GPU no Kubernetes (Opcional)
+Se estiver usando a opção de deploy via Kubernetes (`deploy_minikube.sh`), o processo muda:
+
+1.  **Instalar o Plugin de Dispositivo no Cluster:**
+    ```bash
+    kubectl create -f https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.14.0/nvidia-device-plugin.yml
+    ```
+2.  **Habilitar no Manifesto:**
+    Edite o arquivo `plataforma_api/k8s/04-worker.yaml` e descomente a linha `nvidia.com/gpu: 1` dentro da seção `resources: limits:`.
+
+---
+*Documentação v4.1 - Classificador de Chamadas Híbrido* 🤖🦾
+
+
