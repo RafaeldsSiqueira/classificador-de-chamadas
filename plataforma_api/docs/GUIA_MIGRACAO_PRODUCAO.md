@@ -246,6 +246,48 @@ Se estiver usando a opção de deploy via Kubernetes (`deploy_minikube.sh`), o p
     Edite o arquivo `plataforma_api/k8s/04-worker.yaml` e descomente a linha `nvidia.com/gpu: 1` dentro da seção `resources: limits:`.
 
 ---
+
+## 🔍 8. Diagnóstico: O que fazer se o Deploy parecer "parado"?
+
+O script de deploy v4.1 é **silencioso por padrão** (ele joga os logs para o `/dev/null` para manter a tela limpa). Se você estiver em uma rede lenta, o passo `1/3` ou `2/3` pode levar 20 minutos ou mais.
+
+### 8.1 Como verificar se o Docker está trabalhando
+Se a tela não se mexer, abra um novo terminal na VM e rode:
+```bash
+# Se o %CPU estiver alto, ele está baixando/instalando em silêncio
+ps aux | grep "docker build" | grep -v grep
+```
+
+### 8.2 Como ver o progresso real (Debug)
+Se quiser cancelar o script (Ctrl+C) e rodar o build vendo todas as mensagens na tela, use os comandos manuais:
+
+1.  **Build da API (1/3):**
+    ```bash
+    eval $(minikube docker-env) && \
+    docker build -t meu-classificador-api:latest -f plataforma_api/services/api/Dockerfile.api .
+    ```
+2.  **Build do Worker IA (2/3 - Mais pesado):**
+    ```bash
+    eval $(minikube docker-env) && \
+    docker build -t meu-classificador-worker:latest -f plataforma_api/services/worker/Dockerfile.worker .
+    ```
+3.  **Build do Frontend (3/3):**
+    ```bash
+    eval $(minikube docker-env) && \
+    docker build -t meu-classificador-frontend:latest -f plataforma_api/frontend/Dockerfile plataforma_api/frontend/
+    ```
+
+### 8.3 Finalização do Deploy
+Após os 3 builds acima terminarem com sucesso, as imagens estarão no cache do Minikube. Agora, basta rodar o script principal novamente:
+```bash
+./scripts/deploy_minikube.sh
+```
+*O script detectará que as imagens já existem e passará direto para a criação dos containers e serviços K8s.*
+
+---
 *Documentação v4.1 - Classificador de Chamadas Híbrido* 🤖🦾
+
+
+
 
 
