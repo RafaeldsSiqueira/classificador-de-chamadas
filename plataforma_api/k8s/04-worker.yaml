@@ -40,7 +40,7 @@ spec:
     spec:
       containers:
         - name: worker
-          image: meu-worker:v1
+          image: docker.io/library/meu-classificador-worker:latest
           imagePullPolicy: IfNotPresent
           command: ["python3", "scripts/worker_redis.py"]
           # Injeta as variáveis do ConfigMap
@@ -85,7 +85,8 @@ spec:
               command: ["python3", "-c", "import redis, sys; sys.exit(0)"]
             initialDelaySeconds: 90   # Whisper Large-v3-Turbo demora até 90s para carregar
             periodSeconds: 60
-            failureThreshold: 3
+            timeoutSeconds: 15
+            failureThreshold: 6
       volumes:
         - name: uploads-storage
           persistentVolumeClaim:

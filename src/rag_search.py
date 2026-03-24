@@ -1,15 +1,9 @@
-
 import json
 import numpy as np
 import os
 import hashlib
 from sentence_transformers import SentenceTransformer
-
-# Inicializa Modelo Local (Global para evitar reload)
-# all-MiniLM-L6-v2: 384 dimensões, rápido, ideal para RAG
-print("RAG: Carregando modelo local (all-MiniLM-L6-v2)...")
-local_model = SentenceTransformer("all-MiniLM-L6-v2")
-print("RAG: Modelo carregado!")
+import time
 
 # Cache directory
 CACHE_DIR = "cache/embeddings"
@@ -20,10 +14,16 @@ class RagSearchEngine:
         self.kb = []
         self.cache_hits = 0
         self.cache_misses = 0
+        self.model = None
         self.load_kb()
         
-        # Cria diretório de cache se não existir
         os.makedirs(CACHE_DIR, exist_ok=True)
+        
+    def _init_model(self):
+        """Lazy load do modelo local (384-D)"""
+        if self.model is None:
+            print("RAG: Carregando modelo local all-MiniLM-L6-v2...")
+            self.model = SentenceTransformer("all-MiniLM-L6-v2")
 
     def load_kb(self):
         if os.path.exists(self.vector_store_path):
@@ -54,10 +54,13 @@ class RagSearchEngine:
                 pass  # Cache corrompido, recalcula
         
         self.cache_misses += 1
-
+        
+        # Usa o modelo SentenceTransformer local
+        self._init_model()
         try:
-            # Gera embedding local (lista de floats)
-            embedding = local_model.encode(text).tolist()
+            # Gera embedding (numpy array) e converte para lista
+            embedding_np = self.model.encode(text)
+            embedding = [float(x) for x in embedding_np]
             
             # Salva no cache
             try:
@@ -65,7 +68,7 @@ class RagSearchEngine:
                     json.dump({
                         'text': text[:100],
                         'embedding': embedding,
-                        'model': 'all-MiniLM-L6-v2'
+                        'model': 'all-MiniLM-L6-v2' # Registra modelo no cache
                     }, f)
             except:
                 pass
@@ -73,7 +76,7 @@ class RagSearchEngine:
             return embedding
 
         except Exception as e:
-            print(f"RAG Local Embed Error: {e}")
+            print(f"RAG Embed Error (Modelo Local falhou): {e}")
             return None
 
     def search(self, text, threshold=0.85):
@@ -112,10 +115,9 @@ class RagSearchEngine:
 # Teste rápido se rodar direto
 if __name__ == "__main__":
     rag = RagSearchEngine()
-    # Simula uma frase que não é exata mas é parecida com algum padrão
     test_text = "Sua chamada está sendo encaminhada para a caixa postal 13" 
     try:
         match, score = rag.search(test_text)
         print(f"Match: {match['padrao'] if match else 'None'} (Score: {score:.4f})")
     except Exception as e:
-        print(f"Erro no teste: {e}")
+        print(f"Erro: {e}")
