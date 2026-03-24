@@ -442,6 +442,22 @@ kubectl exec deployment/classificador-api -n classificador -- rm /app/relatorios
 ```
 
 ---
+
+## 12. 🚀 Portabilidade: Como usar em um novo projeto
+
+Se você quiser clonar este repositório para usar em outro projeto ou servidor, siga estes **3 passos obrigatórios** para o motor funcionar:
+
+1.  **Configurações (.env):** O arquivo `.env` não sobe para o Git por segurança. Você precisará criá-lo na raiz do novo projeto com as suas chaves (`GEMINI_API_KEY`, `GROQ_API_KEY`, `HF_TOKEN`, etc.).
+2.  **RAG (Base de Padrões):** O banco `vector_store.json` também é ignorado pelo Git devido ao seu tamanho. Você deve:
+    *   Copiar o seu `vector_store.json` atual para a pasta `data/` do novo projeto.
+    *   Seguir os comandos da **Seção 10** deste guia para carregar o arquivo no volume do Kubernetes após o primeiro deploy.
+3.  **Deploy:** Com o Minikube e Docker rodando, basta executar:
+    ```bash
+    ./scripts/deploy_minikube.sh
+    ```
+    O script subirá automaticamente o Redis, a API, o Worker e o Frontend, deixando o sistema pronto para uso.
+
+---
 *Documentação v4.1 - Classificador de Chamadas Híbrido* 🤖🦾
 
 
