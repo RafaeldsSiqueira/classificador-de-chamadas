@@ -484,6 +484,23 @@ Se um pod estiver travado, basta deletá-lo. O Kubernetes criará um novo automa
 kubectl delete pod <NOME_DO_POD> -n classificador
 ```
 
+### 13.4 Limpar TUDO (Reset Completo da Máquina)
+Se você quer deixar a máquina **zero bala** para um novo deploy, removendo inclusive seus relatórios e bancos de dados:
+
+**A. Remover infra e dados:**
+```bash
+kubectl delete -f plataforma_api/k8s/
+kubectl delete pvc --all -n classificador
+```
+*Atenção: O comando `delete pvc` apaga os arquivos de relatórios e a base RAG que enviamos.*
+
+**B. (Opcional) Limpar o Minikube do zero:**
+Se quiser resetar o cluster inteiro e começar do absoluto zero:
+```bash
+minikube delete
+minikube start --cpus 8 --memory 16384
+```
+
 ---
 *Documentação v4.1 - Classificador de Chamadas Híbrido* 🤖🦾
 
