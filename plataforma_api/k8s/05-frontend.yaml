@@ -1,0 +1,172 @@
+# ==============================================================================
+# 🌐 CONCEITO KUBERNETES #7: INGRESS — A Porta Pública do Cluster
+# ==============================================================================
+# O Ingress é o recurso mais importante para você ter o "link URL" do sistema!
+#
+# Conceitos aqui:
+#
+# 1. Por que precisamos do Ingress?
+#    - ClusterIP = IP acessível SOMENTE dentro do cluster
+#    - LoadBalancer = 1 IP externo por serviço (caro em cloud, inviável para muitos serviços)
+#    - Ingress = 1 IP/domínio externo que roteia para MÚLTIPLOS serviços internos
+#      Ex: meu-site.com/api → api-service:8000
+#          meu-site.com/    → frontend-service:8501
+#
+# 2. IngressController (pré-requisito):
+#    O Ingress sozinho é só uma REGRA. Você precisa de um Controller que
+#    realmente execute o roteamento. O mais popular é o NGINX Ingress Controller.
+#    - Minikube: `minikube addons enable ingress`
+#    - Produção: `helm install ingress-nginx ingress-nginx/ingress-nginx`
+#
+# 3. Host vs Path:
+#    - host: define o domínio (ex: classificador.meudominio.com)
+#    - path: define a rota dentro do domínio (ex: /api, /)
+#
+# 4. TLS (HTTPS):
+#    Em produção, você adiciona um bloco `tls:` com um certificado
+#    SSL (gerado pelo cert-manager com Let's Encrypt — totalmente grátis).
+# ==============================================================================
+
+# --- 1. Frontend Deployment ---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: classificador-frontend
+  namespace: classificador
+  labels:
+    app: classificador-frontend
+    component: dashboard
+spec:
+  replicas: 1          # 1 réplica é suficiente para o Dashboard Streamlit
+  selector:
+    matchLabels:
+      app: classificador-frontend
+  template:
+    metadata:
+      labels:
+        app: classificador-frontend
+    spec:
+      containers:
+        - name: frontend
+          image: docker.io/library/meu-classificador-frontend:latest
+          imagePullPolicy: IfNotPresent
+          command: ["streamlit", "run", "app.py", "--server.address=0.0.0.0", "--server.port=8501"]
+          ports:
+            - containerPort: 8501
+          envFrom:
+            - configMapRef:
+                name: app-config
+          env:
+            - name: API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: api-key
+          livenessProbe:
+            httpGet:
+              path: /_stcore/health   # Rota de saúde nativa do Streamlit
+              port: 8501
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: 8501
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          volumeMounts:
+            - name: data-storage
+              mountPath: /app/data
+            - name: relatorios-storage
+              mountPath: /app/relatorios
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "250m"
+            limits:
+              memory: "1Gi"
+              cpu: "500m"
+      volumes:
+        - name: data-storage
+          persistentVolumeClaim:
+            claimName: rag-data-pvc
+        - name: relatorios-storage
+          persistentVolumeClaim:
+            claimName: relatorios-pvc
+
+---
+# --- 2. Service ClusterIP do Frontend (acesso interno para o Ingress) ---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend-service
+  namespace: classificador
+spec:
+  type: ClusterIP
+  selector:
+    app: classificador-frontend
+  ports:
+    - protocol: TCP
+      port: 8501
+      targetPort: 8501
+
+---
+# --- 3. Ingress: A Porta Pública (onde o seu link URL será criado!) ---
+# ==============================================================================
+# ⚠️ PRÉ-REQUISITOS (escolha 1):
+#   Minikube Local:
+#     minikube addons enable ingress
+#     minikube ip  (pega o IP, ex: 192.168.49.2)
+#     Adicione em /etc/hosts: 192.168.49.2 classificador.local
+#
+#   Produção (nuvem):
+#     Substitua o `host` abaixo pelo seu domínio real:
+#     host: api.suaempresa.com.br
+# ==============================================================================
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: classificador-ingress
+  namespace: classificador
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    # Para uploads grandes (áudios de até 50MB):
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    # Timeout maior para a triagem síncrona (processamento pode levar 15s):
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "60"
+spec:
+  ingressClassName: nginx    # Requer NGINX Ingress Controller instalado
+  rules:
+    # ===========================================================================
+    # DESENVOLVIMENTO LOCAL (Minikube):
+    # Descomente o host abaixo e adicione no /etc/hosts:
+    # <IP_DO_MINIKUBE> classificador.local
+    # ===========================================================================
+    # - host: classificador.local
+    - http:
+        paths:
+          # Rota para o Dashboard Streamlit (Interface Visual)
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend-service
+                port:
+                  number: 8501
+          # Rota para a API REST FastAPI (Integração externa e Swagger)
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: api-service
+                port:
+                  number: 8000
+          # Rota para a documentação Swagger da API
+          - path: /docs
+            pathType: Prefix
+            backend:
+              service:
+                name: api-service
+                port:
+                  number: 8000

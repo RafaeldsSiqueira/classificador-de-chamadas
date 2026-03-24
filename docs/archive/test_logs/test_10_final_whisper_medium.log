@@ -1,0 +1,145 @@
+/home/rafael/meu_classificador/tests/../src/classifier_llm.py:2: FutureWarning: 
+
+All support for the `google.generativeai` package has ended. It will no longer be receiving 
+updates or bug fixes. Please switch to the `google.genai` package as soon as possible.
+See README for more details:
+
+https://github.com/google-gemini/deprecated-generative-ai-python/blob/main/README.md
+
+  import google.generativeai as genai
+/home/rafael/meu_classificador/venv/lib/python3.12/site-packages/webrtcvad.py:1: UserWarning: pkg_resources is deprecated as an API. See https://setuptools.pypa.io/en/latest/pkg_resources.html. The pkg_resources package is slated for removal as early as 2025-11-30. Refrain from using this package or pin to Setuptools<81.
+  import pkg_resources
+
+======================================================================
+🚀 TESTE COM 10 NOVAS LIGAÇÕES - WHISPER MEDIUM
+======================================================================
+
+📥 Isso vai baixar o Whisper Medium (~1.5GB)
+⏱️  Tempo estimado: 10-15 min (download + processamento)
+
+✅ Selecionadas 10 ligações NOVAS (de 800 disponíveis)
+⚠️  Estas ligações NUNCA foram processadas antes
+📥 O Whisper Medium será baixado agora!
+
+======================================================================
+Carregando modelo Whisper: medium...
+RAG: Carregado 23 padrões na memória.
+Carregando padrões de: Audio de atendimento de padrão conhecido/resumo_padroes_identificados.csv
+✅ 23 padrões de áudio carregados.
+✅ Modo Inteligente (LLM) Ativado!
+✅ Fallback Ativado: Groq (Llama 3)
+
+[1/10] 1761826862.47187449.WAV...
+Analisando: 1761826862.47187449.WAV
+   📊 Classificação: ligação muda
+   🔧 Método: Regra | Origem: 🆕 Novo
+   📝 Transcrição: ...
+
+[2/10] 1761822813.47135568.WAV...
+Analisando: 1761822813.47135568.WAV
+   🎯 RAG HIT: padrao114 (Score: 0.662)
+   🤖 Enviando para IA analisar contexto...
+⚠️ Erro no Gemini (Tentativa 1)...
+⚠️ Erro no Gemini (Tentativa 2)...
+⚠️ Erro no Gemini (Tentativa 3)...
+⚠️ Erro no Gemini (Tentativa 4)...
+❌ Gemini falhou: RetryError[<Future at 0x71cc95de7200 state=finished raised ResourceExhausted>]
+🛡️ ativando Fallback PERMANENTE: Groq (Llama 3)...
+   📊 Classificação: atendimento de padrão conhecido
+   🔧 Método: RAG | Origem: ✅ RAG
+   🎯 Padrão RAG: padrao114 (Score: 0.662)
+   📝 Transcrição: e aí  e aí  deixa só não tá...
+
+[3/10] 1761829421.47225721.WAV...
+Analisando: 1761829421.47225721.WAV
+   ⚠️  RAG Near-Miss: Score 0.611 (abaixo de threshold 0.62)
+   📊 Classificação: atendimento de maquina
+   🔧 Método: Heurística | Origem: 🆕 Novo
+   📝 Transcrição: sua ligação foi encaminhada ao voicenil.  sua ligação foi en...
+
+[4/10] 1761823346.47139861.WAV...
+Analisando: 1761823346.47139861.WAV
+   ⚠️  RAG REJEITADO: padrao202 (Score: 0.669) - Sem keywords de voicemail
+   📊 Classificação: atendimento de maquina
+   🔧 Método: Heurística | Origem: 🆕 Novo
+   📝 Transcrição: deixe sua mensagem lá......
+
+[5/10] 1761829454.47226207.WAV...
+Analisando: 1761829454.47226207.WAV
+   📊 Classificação: ligação muda
+   🔧 Método: Regra | Origem: 🆕 Novo
+   📝 Transcrição: ...
+
+[6/10] 1761825158.47163710.WAV...
+Analisando: 1761825158.47163710.WAV
+   🎯 RAG HIT: padrao202 (Score: 0.780)
+   🤖 Enviando para IA analisar contexto...
+⚡ Modo Fallback Ativo: Usando Groq direto.
+   📊 Classificação: atendimento de padrão conhecido
+   🔧 Método: RAG | Origem: ✅ RAG
+   🎯 Padrão RAG: padrao202 (Score: 0.780)
+   📝 Transcrição: sua ligação foi encaminhada ao voicemail....
+
+[7/10] 1761825674.47172067.WAV...
+Analisando: 1761825674.47172067.WAV
+   🎯 RAG HIT: padrao202 (Score: 0.780)
+   🤖 Enviando para IA analisar contexto...
+⚡ Modo Fallback Ativo: Usando Groq direto.
+   📊 Classificação: atendimento de padrão conhecido
+   🔧 Método: RAG | Origem: ✅ RAG
+   🎯 Padrão RAG: padrao202 (Score: 0.780)
+   📝 Transcrição: sua ligação foi encaminhada ao voicemail....
+
+[8/10] 1761829265.47224479.WAV...
+Analisando: 1761829265.47224479.WAV
+   🎯 RAG HIT: padrao202 (Score: 0.769)
+   🤖 Enviando para IA analisar contexto...
+⚡ Modo Fallback Ativo: Usando Groq direto.
+   📊 Classificação: atendimento de padrão conhecido
+   🔧 Método: RAG | Origem: ✅ RAG
+   🎯 Padrão RAG: padrao202 (Score: 0.769)
+   📝 Transcrição: a ligação foi encaminhada ao voicemail....
+
+[9/10] 1761827260.47192862.WAV...
+Analisando: 1761827260.47192862.WAV
+   ⚠️  RAG Near-Miss: Score 0.618 (abaixo de threshold 0.62)
+   🤖 Enviando para IA analisar contexto...
+⚡ Modo Fallback Ativo: Usando Groq direto.
+   📊 Classificação: atendimento de maquina
+   🔧 Método: Heurística | Origem: 🆕 Novo
+   📝 Transcrição: sua ligação foi encaminhada ao......
+
+[10/10] 1761845523.47305400.WAV...
+Analisando: 1761845523.47305400.WAV
+   📊 Classificação: atendimento de maquina
+   🔧 Método: Heurística | Origem: 🆕 Novo
+   📝 Transcrição: e aí  e aí  e aí  e aí  e aí  e aí  e aí...
+
+======================================================================
+📊 RESULTADO - WHISPER MEDIUM
+======================================================================
+
+✅ Total processado: 10
+
+📋 Classificações:
+  • atendimento de padrão conhecido     →  4 ( 40.0%)
+  • atendimento de maquina              →  4 ( 40.0%)
+  • ligação muda                        →  2 ( 20.0%)
+
+🔧 Métodos:
+  • RAG             →  4 ( 40.0%)
+  • Heurística      →  4 ( 40.0%)
+  • Regra           →  2 ( 20.0%)
+
+📚 RAG:
+  • Conhecidos: 4 (40.0%)
+  • Novos:      6 (60.0%)
+
+💾 Resultados salvos: test_10_novas_whisper_20251228_162702.csv
+📊 Gerando Relatório Excel...
+📊 Gerando Relatório Profissional a partir de: test_10_novas_whisper_20251228_162702.csv
+✅ Relatório Excel gerado com sucesso: relatorios/Relatorio_Auditoria_20251228_1627.xlsx
+
+======================================================================
+✅ TESTE CONCLUÍDO - Whisper Medium Baixado!
+======================================================================

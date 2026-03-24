@@ -1,0 +1,148 @@
+/home/rafael/meu_classificador/src/classifier_llm.py:2: FutureWarning: 
+
+All support for the `google.generativeai` package has ended. It will no longer be receiving 
+updates or bug fixes. Please switch to the `google.genai` package as soon as possible.
+See README for more details:
+
+https://github.com/google-gemini/deprecated-generative-ai-python/blob/main/README.md
+
+  import google.generativeai as genai
+/home/rafael/meu_classificador/venv/lib/python3.12/site-packages/webrtcvad.py:1: UserWarning: pkg_resources is deprecated as an API. See https://setuptools.pypa.io/en/latest/pkg_resources.html. The pkg_resources package is slated for removal as early as 2025-11-30. Refrain from using this package or pin to Setuptools<81.
+  import pkg_resources
+╔══════════════════════════════════════════════════════════════════════╗
+║                                                                      ║
+║           🧪 TESTE COM 10 LIGAÇÕES - AUDITORIA MANUAL              ║
+║                                                                      ║
+╚══════════════════════════════════════════════════════════════════════╝
+
+======================================================================
+📁 Processando 10 gravações...
+⏰ Início: 14:35:57
+
+Carregando modelo Whisper: small...
+RAG: Carregado 23 padrões na memória.
+Carregando padrões de: Audio de atendimento de padrão conhecido/resumo_padroes_identificados.csv
+✅ 23 padrões de áudio carregados.
+✅ Modo Inteligente (LLM) Ativado!
+✅ Fallback Ativado: Groq (Llama 3)
+[1/10] 1761826548.47183481.WAV...
+Analisando: 1761826548.47183481.WAV
+   🎯 RAG HIT: padrao202 (Score: 0.780)
+   🤖 Enviando para IA analisar contexto...
+⚠️ Erro no Gemini (Tentativa 1)...
+⚠️ Erro no Gemini (Tentativa 2)...
+⚠️ Erro no Gemini (Tentativa 3)...
+⚠️ Erro no Gemini (Tentativa 4)...
+❌ Gemini falhou: RetryError[<Future at 0x73439954e240 state=finished raised ResourceExhausted>]
+🛡️ ativando Fallback PERMANENTE: Groq (Llama 3)...
+   Classificação: atendimento de maquina
+   Método: RAG | Origem: ✅ RAG
+   Padrão RAG: padrao202
+   Transcrição: sua ligação foi encaminhada ao voiz meio....
+
+[2/10] 1761827296.47193658.WAV...
+Analisando: 1761827296.47193658.WAV
+   🎯 RAG HIT: padrao202 (Score: 0.773)
+   🤖 Enviando para IA analisar contexto...
+⚡ Modo Fallback Ativo: Usando Groq direto.
+   Classificação: atendimento de maquina
+   Método: RAG | Origem: ✅ RAG
+   Padrão RAG: padrao202
+   Transcrição: sua ligação foi encaminhada ao voicemail, após......
+
+[3/10] 1761829421.47225721.WAV...
+Analisando: 1761829421.47225721.WAV
+   ⚠️  Transcrição ignorada (provável alucinação - RMS baixo: 0.03979)
+   Classificação: ligação muda
+   Método: Regra | Origem: 🆕 Novo
+   Transcrição: sua ligação foi encaminhada ao voar sinistro, e a ligação foi encaminhada ao voa...
+
+[4/10] 1761822911.47136725.WAV...
+Analisando: 1761822911.47136725.WAV
+   Classificação: ligação muda
+   Método: Regra | Origem: 🆕 Novo
+   Transcrição: ...
+
+[5/10] 1761829093.47221770.WAV...
+Analisando: 1761829093.47221770.WAV
+   🤖 Enviando para IA analisar contexto...
+⚡ Modo Fallback Ativo: Usando Groq direto.
+   Classificação: atendimento de maquina
+   Método: Heurística | Origem: 🆕 Novo
+   Transcrição: sua ligação foi encaminhada ao voiz-...
+
+[6/10] 1761825385.47167590.WAV...
+Analisando: 1761825385.47167590.WAV
+   ⚠️  RAG Near-Miss: Score 0.668 (abaixo de threshold 0.70)
+   🤖 Enviando para IA analisar contexto...
+⚡ Modo Fallback Ativo: Usando Groq direto.
+   Classificação: atendimento de maquina
+   Método: Heurística | Origem: 🆕 Novo
+   Transcrição: sua ligação foi encaminhada ao correio de voz....
+
+[7/10] 1761828499.47211325.WAV...
+Analisando: 1761828499.47211325.WAV
+   ⚠️  RAG Near-Miss: Score 0.668 (abaixo de threshold 0.70)
+   🤖 Enviando para IA analisar contexto...
+⚡ Modo Fallback Ativo: Usando Groq direto.
+   Classificação: atendimento de maquina
+   Método: Heurística | Origem: 🆕 Novo
+   Transcrição: sua ligação foi encaminhada ao correio de voz....
+
+[8/10] 1761838780.47277311.WAV...
+Analisando: 1761838780.47277311.WAV
+   Classificação: cliente mudo
+   Método: Regra | Origem: 🆕 Novo
+   Transcrição: ...  ...  ...  ...  ...  ...  ...  ...  ...  ......
+
+[9/10] 1761825402.47167823.WAV...
+Analisando: 1761825402.47167823.WAV
+   Classificação: ligação muda
+   Método: Regra | Origem: 🆕 Novo
+   Transcrição: ...
+
+[10/10] 1761826809.47186623.WAV...
+Analisando: 1761826809.47186623.WAV
+   ⚠️  Transcrição ignorada (provável alucinação - RMS baixo: 0.04289)
+   Classificação: ligação muda
+   Método: Regra | Origem: 🆕 Novo
+   Transcrição: sua ligação foi encaminhada ao voice mail....
+
+
+======================================================================
+📊 RESUMO DOS RESULTADOS
+
+✅ Total processado: 10
+⏱️  Tempo total: 92.9s (9.3s por áudio)
+
+📋 Classificações:
+  • atendimento de maquina    →  5 ( 50.0%)
+  • ligação muda              →  4 ( 40.0%)
+  • cliente mudo              →  1 ( 10.0%)
+
+🔧 Métodos:
+  • Regra           →  5 ( 50.0%)
+  • Heurística      →  3 ( 30.0%)
+  • RAG             →  2 ( 20.0%)
+
+📚 Origem:
+  • RAG (conhecidos):  2 (20.0%)
+  • Novos:             8 (80.0%)
+
+💾 Resultados salvos: test_10_auditoria_20251228_143731.csv
+📊 Gerando Relatório Profissional a partir de: test_10_auditoria_20251228_143731.csv
+✅ Relatório Excel gerado com sucesso: relatorios/Relatorio_Auditoria_20251228_1437.xlsx
+📊 Dashboard Excel gerado!
+
+======================================================================
+✅ PRONTO PARA AUDITORIA MANUAL!
+======================================================================
+
+📋 Próximos passos:
+   1. Abra o CSV: test_10_auditoria_20251228_143731.csv
+   2. Abra o Excel: relatorios/Relatorio_Auditoria_*.xlsx
+   3. Ouça os áudios em: /home/rafael/meu_classificador/amostras/gravações
+   4. Compare com as classificações
+   5. Anote divergências (se houver)
+
+⏰ Fim: 14:37:31

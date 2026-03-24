@@ -1,0 +1,151 @@
+/home/rafael/meu_classificador/src/classifier_llm.py:2: FutureWarning: 
+
+All support for the `google.generativeai` package has ended. It will no longer be receiving 
+updates or bug fixes. Please switch to the `google.genai` package as soon as possible.
+See README for more details:
+
+https://github.com/google-gemini/deprecated-generative-ai-python/blob/main/README.md
+
+  import google.generativeai as genai
+/home/rafael/meu_classificador/venv/lib/python3.12/site-packages/webrtcvad.py:1: UserWarning: pkg_resources is deprecated as an API. See https://setuptools.pypa.io/en/latest/pkg_resources.html. The pkg_resources package is slated for removal as early as 2025-11-30. Refrain from using this package or pin to Setuptools<81.
+  import pkg_resources
+🧪 TESTE COM 30 GRAVAÇÕES - Sistema Completo
+
+======================================================================
+📁 Processando 30 gravações...
+⏰ Início: 13:19:40
+
+Carregando modelo Whisper: small...
+RAG: Carregado 23 padrões na memória.
+Carregando padrões de: Audio de atendimento de padrão conhecido/resumo_padroes_identificados.csv
+✅ 23 padrões de áudio carregados.
+✅ Modo Inteligente (LLM) Ativado!
+✅ Fallback Ativado: Groq (Llama 3)
+[1/30] 1761926708.47573719.WAV... Analisando: 1761926708.47573719.WAV
+🆕 cliente mudo (Regra)
+[2/30] 1761828196.47205932.WAV... Analisando: 1761828196.47205932.WAV
+   🤖 Enviando para IA analisar contexto...
+🆕 atendimento de maquina (Heurística)
+[3/30] 1761822460.47131150.WAV... Analisando: 1761822460.47131150.WAV
+   🤖 Enviando para IA analisar contexto...
+⚠️ Erro no Gemini (Tentativa 1)...
+🆕 atendimento de maquina (Heurística)
+[4/30] 1761825923.47175914.WAV... Analisando: 1761825923.47175914.WAV
+   🎯 RAG HIT: padrao202 (Score: 0.803)
+   🤖 Enviando para IA analisar contexto...
+⚠️ Erro no Gemini (Tentativa 1)...
+⚠️ Erro no Gemini (Tentativa 2)...
+⚠️ Erro no Gemini (Tentativa 3)...
+⚠️ Erro no Gemini (Tentativa 4)...
+❌ Gemini falhou: RetryError[<Future at 0x71ebfbda8bf0 state=finished raised ResourceExhausted>]
+🛡️ ativando Fallback PERMANENTE: Groq (Llama 3)...
+🆕 atendimento de maquina (Heurística)
+[5/30] 1761943275.47666813.WAV... Analisando: 1761943275.47666813.WAV
+🆕 ligação muda (Regra)
+[6/30] 1761825919.47175883.WAV... Analisando: 1761825919.47175883.WAV
+   ⚠️  Transcrição ignorada (provável alucinação - RMS baixo: 0.02746)
+🆕 ligação muda (Regra)
+[7/30] 1761825447.47168484.WAV... Analisando: 1761825447.47168484.WAV
+   ⚠️  RAG Near-Miss: Score 0.732 (abaixo de threshold 0.70)
+   🤖 Enviando para IA analisar contexto...
+⚡ Modo Fallback Ativo: Usando Groq direto.
+🆕 atendimento de maquina (Heurística)
+[8/30] 1761909793.47494721.WAV... Analisando: 1761909793.47494721.WAV
+   ⚠️  Transcrição ignorada (provável alucinação - RMS baixo: 0.03968)
+🆕 ligação muda (Regra)
+[9/30] 1761823240.47139498.WAV... Analisando: 1761823240.47139498.WAV
+🆕 atendimento de maquina (Heurística)
+[10/30] 1761935847.47609681.WAV... Analisando: 1761935847.47609681.WAV
+🆕 ligação muda (Regra)
+[11/30] 1761831536.47239717.WAV... Analisando: 1761831536.47239717.WAV
+   ⚠️  Transcrição ignorada (provável alucinação - RMS baixo: 0.03970)
+🆕 ligação muda (Regra)
+[12/30] 1761823517.47141916.WAV... Analisando: 1761823517.47141916.WAV
+   ⚠️  Transcrição ignorada (provável alucinação - RMS baixo: 0.04397)
+🆕 ligação muda (Regra)
+[13/30] 1761829482.47226600.WAV... Analisando: 1761829482.47226600.WAV
+   ⚠️  Transcrição ignorada (provável alucinação - RMS baixo: 0.03877)
+🆕 ligação muda (Regra)
+[14/30] 1761825804.47174100.WAV... Analisando: 1761825804.47174100.WAV
+   ⚠️  Transcrição ignorada (provável alucinação - RMS baixo: 0.04174)
+🆕 ligação muda (Regra)
+[15/30] 1761823224.47139330.WAV... Analisando: 1761823224.47139330.WAV
+   ⚠️  Transcrição ignorada (provável alucinação - RMS baixo: 0.03574)
+🆕 ligação muda (Regra)
+[16/30] 1761823407.47140637.WAV... Analisando: 1761823407.47140637.WAV
+🆕 ligação muda (Regra)
+[17/30] 1761823130.47138557.WAV... Analisando: 1761823130.47138557.WAV
+🆕 cliente mudo (Regra)
+[18/30] 1761822573.47132261.WAV... Analisando: 1761822573.47132261.WAV
+🆕 ligação muda (Regra)
+[19/30] 1761825561.47170861.WAV... Analisando: 1761825561.47170861.WAV
+   ⚠️  Transcrição ignorada (provável alucinação - RMS baixo: 0.02563)
+🆕 ligação muda (Regra)
+[20/30] 1761828770.47216730.WAV... Analisando: 1761828770.47216730.WAV
+🆕 ligação muda (Regra)
+[21/30] 1761859748.47438630.WAV... Analisando: 1761859748.47438630.WAV
+🆕 atendimento de maquina (Heurística)
+[22/30] 1761829928.47230627.WAV... Analisando: 1761829928.47230627.WAV
+   🤖 Enviando para IA analisar contexto...
+⚡ Modo Fallback Ativo: Usando Groq direto.
+🆕 atendimento de maquina (Heurística)
+[23/30] 1761853274.47396949.WAV... Analisando: 1761853274.47396949.WAV
+🆕 cliente mudo (Regra)
+[24/30] 1761829093.47221767.WAV... Analisando: 1761829093.47221767.WAV
+   🤖 Enviando para IA analisar contexto...
+⚡ Modo Fallback Ativo: Usando Groq direto.
+🆕 atendimento de maquina (Heurística)
+[25/30] 1761831557.47239759.WAV... Analisando: 1761831557.47239759.WAV
+   ⚠️  Transcrição ignorada (provável alucinação - RMS baixo: 0.04469)
+🆕 ligação muda (Regra)
+[26/30] 1761829421.47225721.WAV... Analisando: 1761829421.47225721.WAV
+   ⚠️  Transcrição ignorada (provável alucinação - RMS baixo: 0.03979)
+🆕 ligação muda (Regra)
+[27/30] 1761822764.47134752.WAV... Analisando: 1761822764.47134752.WAV
+🆕 ligação muda (Regra)
+[28/30] 1761829449.47226145.WAV... Analisando: 1761829449.47226145.WAV
+   ⚠️  Transcrição ignorada (provável alucinação - RMS baixo: 0.02605)
+🆕 ligação muda (Regra)
+[29/30] 1761822557.47131978.WAV... Analisando: 1761822557.47131978.WAV
+   ⚠️  RAG Near-Miss: Score 0.653 (abaixo de threshold 0.70)
+   🤖 Enviando para IA analisar contexto...
+⚡ Modo Fallback Ativo: Usando Groq direto.
+🆕 atendimento de maquina (Heurística)
+[30/30] 1761823147.47138729.WAV... Analisando: 1761823147.47138729.WAV
+   🎯 RAG HIT: padrao129 (Score: 0.800)
+   🤖 Enviando para IA analisar contexto...
+⚡ Modo Fallback Ativo: Usando Groq direto.
+🆕 atendimento de maquina (Heurística)
+
+======================================================================
+📊 ANÁLISE DOS RESULTADOS
+
+✅ Total processado: 30
+⏱️  Tempo total: 264.7s (8.8s por áudio)
+
+📋 Por Classificação:
+  ligação muda              →  17 ( 56.7%)
+  atendimento de maquina    →  10 ( 33.3%)
+  cliente mudo              →   3 ( 10.0%)
+
+🔧 Por Método:
+  Regra           →  20 ( 66.7%)
+  Heurística      →  10 ( 33.3%)
+
+📚 Origem:
+  ✅ Padrões Conhecidos (RAG): 0 (0.0%)
+  🆕 Padrões Novos:            30 (100.0%)
+
+🆕 Candidatos ao RAG:
+  Total: 30 (100.0%)
+
+  Por Classificação:
+    • ligação muda: 17
+    • atendimento de maquina: 10
+    • cliente mudo: 3
+
+💾 Resultados salvos: test_30_metadata_20251228_132405.csv
+⚠️  Dashboard não gerado: generate_report() takes 1 positional argument but 2 were given
+
+✅ Teste concluído!
+⏰ Fim: 13:24:05

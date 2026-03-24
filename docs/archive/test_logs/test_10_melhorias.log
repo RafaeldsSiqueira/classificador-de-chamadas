@@ -1,0 +1,160 @@
+/home/rafael/meu_classificador/src/classifier_llm.py:2: FutureWarning: 
+
+All support for the `google.generativeai` package has ended. It will no longer be receiving 
+updates or bug fixes. Please switch to the `google.genai` package as soon as possible.
+See README for more details:
+
+https://github.com/google-gemini/deprecated-generative-ai-python/blob/main/README.md
+
+  import google.generativeai as genai
+/home/rafael/meu_classificador/venv/lib/python3.12/site-packages/webrtcvad.py:1: UserWarning: pkg_resources is deprecated as an API. See https://setuptools.pypa.io/en/latest/pkg_resources.html. The pkg_resources package is slated for removal as early as 2025-11-30. Refrain from using this package or pin to Setuptools<81.
+  import pkg_resources
+╔══════════════════════════════════════════════════════════════════════╗
+║                                                                      ║
+║      🚀 TESTE COM MELHORIAS - VALIDAÇÃO DAS CORREÇÕES             ║
+║                                                                      ║
+╚══════════════════════════════════════════════════════════════════════╝
+
+======================================================================
+📋 Testando as MESMAS 10 ligações da auditoria
+🎯 Objetivo: Validar as melhorias implementadas
+======================================================================
+
+⏰ Início: 15:07:40
+
+Carregando modelo Whisper: small...
+RAG: Carregado 23 padrões na memória.
+Carregando padrões de: Audio de atendimento de padrão conhecido/resumo_padroes_identificados.csv
+✅ 23 padrões de áudio carregados.
+✅ Modo Inteligente (LLM) Ativado!
+✅ Fallback Ativado: Groq (Llama 3)
+[1/10] 1761826548.47183481.WAV...
+Analisando: 1761826548.47183481.WAV
+   🎯 RAG HIT: padrao202 (Score: 0.780)
+   🤖 Enviando para IA analisar contexto...
+⚠️ Erro no Gemini (Tentativa 1)...
+   📊 Classificação: atendimento de padrão conhecido
+   🔧 Método: RAG | Origem: ✅ RAG
+   🎯 Padrão RAG: padrao202 (Score: 0.780)
+   📝 Transcrição: sua ligação foi encaminhada ao voiz meio....
+
+[2/10] 1761827296.47193658.WAV...
+Analisando: 1761827296.47193658.WAV
+   🎯 RAG HIT: padrao202 (Score: 0.773)
+   🤖 Enviando para IA analisar contexto...
+⚠️ Erro no Gemini (Tentativa 1)...
+⚠️ Erro no Gemini (Tentativa 2)...
+⚠️ Erro no Gemini (Tentativa 3)...
+⚠️ Erro no Gemini (Tentativa 4)...
+❌ Gemini falhou: RetryError[<Future at 0x7761b47bd400 state=finished raised ResourceExhausted>]
+🛡️ ativando Fallback PERMANENTE: Groq (Llama 3)...
+   📊 Classificação: atendimento de padrão conhecido
+   🔧 Método: RAG | Origem: ✅ RAG
+   🎯 Padrão RAG: padrao202 (Score: 0.773)
+   📝 Transcrição: sua ligação foi encaminhada ao voicemail, após......
+
+[3/10] 1761829421.47225721.WAV...
+Analisando: 1761829421.47225721.WAV
+   🎯 RAG HIT: padrao202 (Score: 0.776)
+   🤖 Enviando para IA analisar contexto...
+⚡ Modo Fallback Ativo: Usando Groq direto.
+   📊 Classificação: atendimento de padrão conhecido
+   🔧 Método: RAG | Origem: ✅ RAG
+   🎯 Padrão RAG: padrao202 (Score: 0.776)
+   📝 Transcrição: sua ligação foi encaminhada ao voar sinistro, e a ligação fo...
+
+[4/10] 1761822911.47136725.WAV...
+Analisando: 1761822911.47136725.WAV
+   📊 Classificação: ligação muda
+   🔧 Método: Regra | Origem: 🆕 Novo
+   📝 Transcrição: ...
+
+[5/10] 1761829093.47221770.WAV...
+Analisando: 1761829093.47221770.WAV
+   🎯 RAG HIT: padrao202 (Score: 0.776)
+   🤖 Enviando para IA analisar contexto...
+⚡ Modo Fallback Ativo: Usando Groq direto.
+   📊 Classificação: atendimento de padrão conhecido
+   🔧 Método: RAG | Origem: ✅ RAG
+   🎯 Padrão RAG: padrao202 (Score: 0.776)
+   📝 Transcrição: sua ligação foi encaminhada ao voiz-...
+
+[6/10] 1761825385.47167590.WAV...
+Analisando: 1761825385.47167590.WAV
+   🎯 RAG HIT: padrao202 (Score: 0.668)
+   🤖 Enviando para IA analisar contexto...
+⚡ Modo Fallback Ativo: Usando Groq direto.
+   📊 Classificação: atendimento de padrão conhecido
+   🔧 Método: RAG | Origem: ✅ RAG
+   🎯 Padrão RAG: padrao202 (Score: 0.668)
+   📝 Transcrição: sua ligação foi encaminhada ao correio de voz....
+
+[7/10] 1761828499.47211325.WAV...
+Analisando: 1761828499.47211325.WAV
+   🎯 RAG HIT: padrao202 (Score: 0.668)
+   🤖 Enviando para IA analisar contexto...
+⚡ Modo Fallback Ativo: Usando Groq direto.
+   📊 Classificação: atendimento de padrão conhecido
+   🔧 Método: RAG | Origem: ✅ RAG
+   🎯 Padrão RAG: padrao202 (Score: 0.668)
+   📝 Transcrição: sua ligação foi encaminhada ao correio de voz....
+
+[8/10] 1761838780.47277311.WAV...
+Analisando: 1761838780.47277311.WAV
+   📊 Classificação: cliente mudo
+   🔧 Método: Regra | Origem: 🆕 Novo
+   📝 Transcrição: ...  ...  ...  ...  ...  ...  ...  ...  ...  ......
+
+[9/10] 1761825402.47167823.WAV...
+Analisando: 1761825402.47167823.WAV
+   📊 Classificação: ligação muda
+   🔧 Método: Regra | Origem: 🆕 Novo
+   📝 Transcrição: ...
+
+[10/10] 1761826809.47186623.WAV...
+Analisando: 1761826809.47186623.WAV
+   🎯 RAG HIT: padrao202 (Score: 0.774)
+   🤖 Enviando para IA analisar contexto...
+⚡ Modo Fallback Ativo: Usando Groq direto.
+   📊 Classificação: atendimento de padrão conhecido
+   🔧 Método: RAG | Origem: ✅ RAG
+   🎯 Padrão RAG: padrao202 (Score: 0.774)
+   📝 Transcrição: sua ligação foi encaminhada ao voice mail....
+
+
+======================================================================
+📊 ANÁLISE COMPARATIVA - ANTES vs DEPOIS
+======================================================================
+
+✅ Total processado: 10
+⏱️  Tempo total: 135.0s (13.5s por áudio)
+
+📋 Classificações:
+  • atendimento de padrão conhecido →  7 ( 70.0%)
+  • ligação muda                   →  2 ( 20.0%)
+  • cliente mudo                   →  1 ( 10.0%)
+
+🔧 Métodos:
+  • RAG             →  7 ( 70.0%)
+  • Regra           →  3 ( 30.0%)
+
+📚 Origem:
+  • RAG (conhecidos):  7 (70.0%)
+  • Novos:             3 (30.0%)
+
+🎯 MELHORIAS ESPERADAS:
+  ✅ Threshold RAG: 0.75 → 0.60 (mais hits)
+  ✅ Filtro anti-alucinação: MENOS agressivo
+  ✅ Normalização ortográfica: MELHOR
+  ✅ Nova categoria: 'Atendimento de Padrão Conhecido'
+
+💾 Resultados salvos: test_10_melhorias_20251228_150958.csv
+📊 Gerando Relatório Profissional a partir de: test_10_melhorias_20251228_150958.csv
+✅ Relatório Excel gerado com sucesso: relatorios/Relatorio_Auditoria_20251228_1509.xlsx
+📊 Dashboard Excel gerado!
+
+⏰ Fim: 15:09:58
+
+======================================================================
+✅ TESTE CONCLUÍDO - Pronto para comparação!
+======================================================================

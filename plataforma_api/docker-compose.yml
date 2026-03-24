@@ -1,0 +1,122 @@
+# ==============================================================================
+# docker-compose.yml — CCT Classificador de Chamadas (v4.1)
+# ==============================================================================
+# Serviços:
+#   api      - API Gateway FastAPI (porta 8000) - Leve
+#   worker   - Classificador (Whisper + Pyannote + LLM) - Pesado
+#   frontend - Dashboard Streamlit (porta 8501)
+#   redis    - Message Broker da fila de jobs
+# ==============================================================================
+# Para subir:
+#   cd plataforma_api
+#   docker compose up -d
+# Para ver logs:
+#   docker logs -f call-classifier-worker
+# ==============================================================================
+
+services:
+
+  # ===========================================================================
+  # 1. API Gateway (Leve — só recebe requisições e enfileira no Redis)
+  # ===========================================================================
+  api:
+    build:
+      context: ../
+      dockerfile: plataforma_api/services/api/Dockerfile.api
+    container_name: call-classifier-api
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./services/api:/app/services/api           # Hot-reload do código da API
+      - ./temp_uploads:/tmp/uploads                 # Uploads temporários (compartilhado com worker)
+      - ../src:/app/src                             # Código Python do classificador (Para Triagem)
+      - ../scripts:/app/scripts                     # Scripts utilitários
+      - ../data:/app/data                           # Base vetorial RAG
+      - ../relatorios_cliente:/app/relatorios        # Pasta de exportação do CSV
+      - ./cache_huggingface:/root/.cache/huggingface  # Cache dos modelos
+    env_file: ../.env                               # Carrega GEMINI_API_KEY, API_SECRET_KEY, etc
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - QUEUE_NAME=filas:processamento
+      - PYTHONPATH=/app:/app/src
+    depends_on:
+      - redis
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # ===========================================================================
+  # 2. Worker de Processamento (Pesado — Whisper + Pyannote + Gemini)
+  # ===========================================================================
+  worker:
+    build:
+      context: ../
+      dockerfile: plataforma_api/services/worker/Dockerfile.worker
+    container_name: call-classifier-worker
+    restart: unless-stopped
+    volumes:
+      - ../src:/app/src                             # Código Python do classificador
+      - ../scripts:/app/scripts                     # Scripts utilitários
+      - ../data:/app/data                           # Base vetorial RAG (persistência)
+      - ./temp_uploads:/tmp/uploads                 # Áudios enfileirados pela API
+      - ./cache_huggingface:/root/.cache/huggingface  # Cache dos modelos (evita re-download)
+    env_file: ../.env                               # Carrega GEMINI_API_KEY, HF_TOKEN, etc
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - QUEUE_NAME=filas:processamento
+      - USE_GPU=false                               # Mude para true se tiver GPU NVIDIA
+      - PYTHONPATH=/app:/app/src
+    depends_on:
+      - redis
+
+  # ===========================================================================
+  # 3. Frontend — Dashboard Streamlit
+  # ===========================================================================
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: call-classifier-frontend
+    restart: unless-stopped
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./frontend:/app/frontend                    # Hot-reload do código do dashboard
+      - ../scripts:/app/scripts                     # Scripts (generate_report.py, ai_reviewer.py)
+      - ../src:/app/src                             # Código classificador (usado pelo generate_report)
+      - ../data:/app/data                           # Base RAG (para aba Gestão de Conhecimento)
+      - ../relatorios_cliente:/app/relatorios        # Pasta de relatórios gerados (volume compartilhável)
+      - /home/rafael/gravações_para_analise:/app/gravações_para_analise:ro # Permite a aba "Pasta no Servidor" ler os áudios locais
+      - ./temp_uploads:/tmp/uploads:ro              # Permite ler áudios recém processados para o Audit Player
+    env_file: ../.env
+    environment:
+      - API_URL=http://api:8000                     # Aponta para o container da API (rede interna Docker)
+      - PYTHONPATH=/app
+      - STREAMLIT_THEME_BASE=dark
+      - STREAMLIT_THEME_PRIMARY_COLOR=#9370DB
+      - STREAMLIT_THEME_TEXT_COLOR=#FFFFFF
+    depends_on:
+      - api
+
+  # ===========================================================================
+  # 4. Redis — Message Broker (Fila de jobs entre API e Worker)
+  # ===========================================================================
+  redis:
+    image: redis:alpine
+    container_name: call-classifier-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"                                 # Exposto para debug local (remova em produção)
+    volumes:
+      - redis_data:/data                            # Persistência da fila mesmo se o container reiniciar
+
+# ==============================================================================
+# Volumes nomeados (persistência de dados)
+# ==============================================================================
+volumes:
+  redis_data:

@@ -1,0 +1,98 @@
+# ==============================================================================
+# 🤖 CONCEITO KUBERNETES #6: DEPLOYMENT SEM SERVICE (Consumers/Workers)
+# ==============================================================================
+# O Worker é diferente de todos os outros serviços: ele NÃO escuta NENHUMA porta.
+# Em vez disso, ele apenas CONSOME mensagens do Redis e processa os áudios.
+#
+# Por isso NÃO criamos um Service para o Worker.
+# É o equivalente ao worker de filas do RabbitMQ/Celery — ele é "puxador" de tarefas.
+#
+# Conceitos novos:
+#
+# 1. Sem Service: Sem porta exposta = sem superfície de ataque. Mais seguro!
+#
+# 2. resources (requests vs limits):
+#    requests = "Reserve pelo menos isso para mim" (k8s garante)
+#    limits   = "Nunca me deixe passar disso" (k8s mata o Pod se passar)
+#    O Worker carrega Whisper Large (~3GB RAM) + Pyannote, então precisa de memória.
+#
+# 3. O HPA (06-hpa.yaml) vai escalar este Deployment automaticamente
+#    quando a fila Redis encher muito (muitos áudios chegando ao mesmo tempo).
+# ==============================================================================
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: classificador-worker
+  namespace: classificador
+  labels:
+    app: classificador-worker
+    component: whisper-processor
+spec:
+  replicas: 1        # Começa com 1. O HPA escala até 5 automaticamente.
+  selector:
+    matchLabels:
+      app: classificador-worker
+  template:
+    metadata:
+      labels:
+        app: classificador-worker
+    spec:
+      containers:
+        - name: worker
+          image: meu-worker:v1
+          imagePullPolicy: IfNotPresent
+          command: ["python3", "scripts/worker_redis.py"]
+          # Injeta as variáveis do ConfigMap
+          envFrom:
+            - configMapRef:
+                name: app-config
+          # Injeta as variáveis individuais do Secret
+          env:
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: gemini-api-key
+            - name: GROQ_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: groq-api-key
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: hf-token
+          resources:
+            requests:
+              memory: "4Gi"    # Whisper Large-v3-Turbo exige ~3GB mínimo
+              cpu: "1000m"     # 1 CPU core mínimo para não engasgar
+            limits:
+              memory: "10Gi"    # Aumentado para 10GB para suportar Pyannote em audios maiores
+              cpu: "3000m"     # Máximo 3 cores
+          volumeMounts:
+            - name: uploads-storage
+              mountPath: /tmp/uploads
+            - name: data-storage
+              mountPath: /app/data
+            - name: relatorios-storage
+              mountPath: /app/relatorios
+          # Probe corrigida: usa python3 nativo (sem dependência de pgrep/procps)
+          # Verifica se o ambiente Python está saudável e consegue importar redis
+          livenessProbe:
+            exec:
+              command: ["python3", "-c", "import redis, sys; sys.exit(0)"]
+            initialDelaySeconds: 90   # Whisper Large-v3-Turbo demora até 90s para carregar
+            periodSeconds: 60
+            failureThreshold: 3
+      volumes:
+        - name: uploads-storage
+          persistentVolumeClaim:
+            claimName: uploads-pvc
+        - name: data-storage
+          persistentVolumeClaim:
+            claimName: rag-data-pvc
+        - name: relatorios-storage
+          persistentVolumeClaim:
+            claimName: relatorios-pvc

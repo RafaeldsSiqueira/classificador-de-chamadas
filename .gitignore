@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+build/
+dist/
+*.egg-info/
+
+# Large Caches & Models
+plataforma_api/cache_huggingface/
+plataforma_api/temp_uploads/
+temp_uploads/
+models/
+
+# Relatórios e Dados Dinâmicos
+relatorios/
+relatorios_cliente/
+data/*.WAV
+data/*.wav
+data/*.mp3
+data/*.MP3
+plataforma_api/frontend/src/*.csv
+plataforma_api/frontend/src/*.xlsx
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Config Local
+.env
+.ipynb_checkpoints/

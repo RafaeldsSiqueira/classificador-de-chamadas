@@ -1,0 +1,36 @@
+# ==============================================================================
+# ⚙️ CONCEITO KUBERNETES #3: CONFIGMAP
+# ==============================================================================
+# O que é: Armazena configurações não-secretas como variáveis de ambiente.
+# Analogia: É a parte "pública" do seu .env — coisas que não precisam
+#           de criptografia, como nomes de host internos e nomes de filas.
+#
+# Diferença do Secret:
+#   Secret   → Chaves API, senhas, tokens (valores criptografados)
+#   ConfigMap → Hostnames, ports, nomes de filas (valores em texto plano)
+#
+# Como os Pods consomem: via `envFrom.configMapRef` ou `env.valueFrom.configMapKeyRef`
+# ==============================================================================
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: classificador
+data:
+  # Configurações do Redis (broker de filas)
+  REDIS_HOST: "redis-service"       # Nome do Service interno do Redis no k8s
+  REDIS_PORT: "6379"
+  QUEUE_NAME: "filas:processamento"
+
+  # Configurações da API (usado pelo Frontend)
+  API_URL: "http://api-service:8000"  # Nome do Service ClusterIP da API
+
+  # Configurações do Worker
+  USE_GPU: "false"                    # Mude para "true" se o cluster tiver nó com GPU
+  PYTHONPATH: "/app:/app/src"
+
+  # Configurações do Streamlit
+  STREAMLIT_THEME_BASE: "dark"
+  STREAMLIT_THEME_PRIMARY_COLOR: "#9370DB"
+  STREAMLIT_THEME_TEXT_COLOR: "#FFFFFF"

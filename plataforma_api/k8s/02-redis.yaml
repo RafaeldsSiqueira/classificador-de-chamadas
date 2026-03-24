@@ -1,0 +1,96 @@
+# ==============================================================================
+# 🗄️ CONCEITO KUBERNETES #4: DEPLOYMENT + SERVICE (ClusterIP) + PVC
+# ==============================================================================
+# Começamos pelo Redis porque ele é dependência da API e do Worker.
+# Vamos criar 3 recursos novos aqui:
+#
+# 1. PersistentVolumeClaim (PVC): "Disco externo" que mantém os dados
+#    da fila Redis mesmo se o Pod for destruído e recriado.
+#    Analogia: é o `volumes: redis_data:` do docker-compose, só que gerenciado
+#    pelo próprio Kubernetes.
+#
+# 2. Deployment: Diz ao k8s "roda 1 cópia do Redis usando essa imagem".
+#    Kubernetes garante que sempre haverá 1 Pod Redis rodando.
+#    Se cair, ele sobe outro automaticamente.
+#
+# 3. Service (ClusterIP): Dá um DNS interno ESTÁVEL para o Redis.
+#    Sem Service, cada vez que o Pod Redis cair e subir, ele ganha um
+#    IP diferente. Com Service, o endereço "redis-service:6379" é SEMPRE o mesmo.
+#    ClusterIP = acessível SOMENTE dentro do cluster (correto para Redis!).
+# ==============================================================================
+
+# --- 1. Volume Persistente para os dados da fila Redis ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: redis-pvc
+  namespace: classificador
+spec:
+  accessModes:
+    - ReadWriteOnce   # Apenas 1 Pod pode montar este volume ao mesmo tempo
+  resources:
+    requests:
+      storage: 2Gi   # 2 GB de espaço para a fila de jobs
+
+---
+# --- 2. Deployment: rodando o Redis ---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: classificador
+  labels:
+    app: redis
+    component: message-broker
+spec:
+  replicas: 1          # Redis roda sempre em 1 réplica (não é stateless)
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine      # Imagem oficial leve do Redis
+          ports:
+            - containerPort: 6379
+          # Comando que garante persistência dos dados em disco
+          command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+          volumeMounts:
+            - name: redis-storage
+              mountPath: /data       # Redis salva dados aqui dentro
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "250m"
+          livenessProbe:             # k8s mata e reinicia o Pod se o Redis travar
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+      volumes:
+        - name: redis-storage
+          persistentVolumeClaim:
+            claimName: redis-pvc    # Conecta ao PVC criado acima
+
+---
+# --- 3. Service ClusterIP: DNS interno para o Redis ---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-service              # Outros Pods usarão "redis-service:6379"
+  namespace: classificador
+spec:
+  type: ClusterIP                  # Só acessível internamente (seguro!)
+  selector:
+    app: redis                     # Aponta para os Pods com label "app: redis"
+  ports:
+    - protocol: TCP
+      port: 6379
+      targetPort: 6379

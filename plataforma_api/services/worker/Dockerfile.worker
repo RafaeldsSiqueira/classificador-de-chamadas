@@ -1,0 +1,40 @@
+# ==============================================================================
+# Dockerfile.worker (Container Pesado de Processamento)
+# Contém: Whisper Large-v3-Turbo, Pyannote, Torch, FFmpeg
+# Não inclui: cache de modelos (gerado em runtime via volume)
+# ==============================================================================
+
+FROM python:3.10-slim
+
+WORKDIR /app
+
+# ---- Dependências do Sistema ----
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ffmpeg \
+    git \
+    libsndfile1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# ---- Dependências Python ----
+# Instala a partir do requirements.txt completo (Whisper, Pyannote, etc)
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# ---- Código Fonte ----
+COPY src/ /app/src/
+COPY scripts/ /app/scripts/
+COPY plataforma_api/services/worker/ /app/services/worker/
+
+# ---- Base Vetorial RAG (baked na imagem como fallback) ----
+# NOTA: O volume montado via docker-compose tem prioridade sobre este COPY.
+# Isso permite que o RAG seja atualizado sem rebuild.
+COPY data/ /app/data/
+
+# ---- PYTHONPATH: Garanta que o código seja encontrado ----
+ENV PYTHONPATH=/app:/app/src
+
+# ---- Porta de Healthcheck (opcional, para monitoramento) ----
+# Sem porta exposta — worker consome da fila Redis, não serve HTTP
+
+# ---- Comando de Start ----
+CMD ["python3", "-u", "scripts/worker_redis.py"]

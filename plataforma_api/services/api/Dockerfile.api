@@ -1,0 +1,30 @@
+# Dockerfile.api (Leve)
+# Foca apenas em recevoir requisições e enfileirar no Redis
+
+FROM python:3.10-slim
+
+WORKDIR /app
+
+# Instala dependências básicas
+COPY requirements.txt .
+
+# Instala dependências de sistema (ffmpeg crítico para áudio)
+RUN apt-get update && apt-get install -y ffmpeg && rm -rf /var/lib/apt/lists/*
+
+# Instala TODAS as dependências (Agora a API precisa dos modelos para a rota /v1/audio/triage)
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Copia código fonte (Contexto é a Raiz do Projeto ../)
+# Copia código fonte (Contexto é a Raiz do Projeto ../)
+COPY src/ /app/src/
+# Copia scripts auxiliares (ai_reviewer.py, generate_report.py, etc.)
+COPY scripts/ /app/scripts/
+# Copia o código específico da API (está em plataforma_api/services/api)
+COPY plataforma_api/services/api/ /app/services/api/
+
+# Expõe porta
+EXPOSE 8000
+
+# Comando de start
+CMD ["uvicorn", "services.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
