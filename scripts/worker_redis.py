@@ -5,7 +5,12 @@ import time
 import signal
 import redis
 import logging
+import warnings
 from datetime import datetime
+
+# Suprime warning inofensivo do PyTorch quando o áudio é muito curto
+warnings.filterwarnings("ignore", message="std(): degrees of freedom is <= 0")
+
 
 # Configuração de Path para importar módulos src
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
