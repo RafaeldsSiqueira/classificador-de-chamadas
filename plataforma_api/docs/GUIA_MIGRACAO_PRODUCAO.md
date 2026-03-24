@@ -458,6 +458,33 @@ Se você quiser clonar este repositório para usar em outro projeto ou servidor,
     O script subirá automaticamente o Redis, a API, o Worker e o Frontend, deixando o sistema pronto para uso.
 
 ---
+
+## 13. 🧹 Manutenção e Limpeza (Parar/Apagar)
+
+Se você precisar parar o sistema ou remover os containers do seu cluster Kubernetes:
+
+### 13.1 Parar o sistema temporariamente
+Se você quer que as configurações continuem lá, mas os containers parem de rodar:
+```bash
+kubectl scale deployment/classificador-api --replicas=0 -n classificador
+kubectl scale deployment/classificador-worker --replicas=0 -n classificador
+kubectl scale deployment/classificador-frontend --replicas=0 -n classificador
+```
+
+### 13.2 Apagar tudo (Remove os containers e serviços)
+Para remover completamente a infraestrutura do cluster (exceto os dados persistentes):
+```bash
+kubectl delete -f plataforma_api/k8s/
+```
+*Isso apaga os Pods, Deployments, HPAs e Services.*
+
+### 13.3 Reiniciar um container específico
+Se um pod estiver travado, basta deletá-lo. O Kubernetes criará um novo automaticamente em segundos:
+```bash
+kubectl delete pod <NOME_DO_POD> -n classificador
+```
+
+---
 *Documentação v4.1 - Classificador de Chamadas Híbrido* 🤖🦾
 
 
