@@ -141,29 +141,63 @@ class RAGBuilder:
             return False
     
     def salvar(self, output_path="data/vector_store.json"):
-        """Salva RAG no arquivo"""
-        print(f"\n💾 Salvando RAG em: {output_path}")
-        
-        # Backup do existente
+        """Salva RAG no ChromaDB persistente e gera backup em JSON."""
+        chroma_path = "data/chroma_db"
+        print(f"\n💾 Salvando RAG no ChromaDB: {chroma_path}/")
+
+        try:
+            import chromadb
+            client = chromadb.PersistentClient(path=chroma_path)
+            # Recria a collection para garantir dados limpos
+            try:
+                client.delete_collection("padroes_rag")
+            except Exception:
+                pass
+            collection = client.create_collection(
+                name="padroes_rag",
+                metadata={"hnsw:space": "cosine"},
+            )
+
+            ids, embeddings, documents, metadatas = [], [], [], []
+            for item in self.rag_data:
+                padrao = item.get("padrao", "desconhecido")
+                ids.append(padrao)
+                embeddings.append(item["embedding"])
+                documents.append(item.get("texto", ""))
+                metadatas.append({
+                    "padrao": padrao,
+                    "classificacao": item.get("classificacao", ""),
+                    "origem": item.get("origem", "reconstruido"),
+                })
+
+            if ids:
+                collection.upsert(ids=ids, embeddings=embeddings,
+                                  documents=documents, metadatas=metadatas)
+
+            print(f"   ✅ ChromaDB salvo com {collection.count()} padrões!")
+
+        except ImportError:
+            print("   ⚠️  ChromaDB não instalado. Salvando apenas em JSON.")
+        except Exception as e:
+            print(f"   ⚠️  Erro ao salvar no ChromaDB: {e}. Salvando apenas em JSON.")
+
+        # Backup JSON sempre gerado
+        print(f"   📦 Backup JSON: {output_path}")
         if os.path.exists(output_path):
-            backup_path = output_path + ".backup"
-            os.rename(output_path, backup_path)
-            print(f"   📦 Backup criado: {backup_path}")
-        
-        with open(output_path, 'w', encoding='utf-8') as f:
+            os.rename(output_path, output_path + ".backup")
+        with open(output_path, "w", encoding="utf-8") as f:
             json.dump(self.rag_data, f, ensure_ascii=False, indent=2)
-        
-        print(f"   ✅ RAG salvo com {len(self.rag_data)} padrões!")
-        
+        print(f"   ✅ Backup JSON salvo com {len(self.rag_data)} padrões!")
+
         # Estatísticas
         origens = {}
         for entry in self.rag_data:
-            origem = entry.get('origem', 'desconhecida')
+            origem = entry.get("origem", "desconhecida")
             origens[origem] = origens.get(origem, 0) + 1
-        
         print(f"\n   📊 Por origem:")
         for origem, count in origens.items():
             print(f"      • {origem}: {count}")
+
 
 
 def modo_interativo():

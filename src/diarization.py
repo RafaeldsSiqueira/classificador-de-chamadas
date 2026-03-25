@@ -40,29 +40,6 @@ try:
 except Exception:
     pass # Ignora se a funcionalidade não existir (Torch antigo)
 
-# PATCH 3: AudioDecoder "NameError" (Torchaudio 2.4+)
-# Algumas versões do Pyannote referenciam AudioDecoder que foi movido/removido.
-try:
-    import torchaudio
-    if not hasattr(torchaudio, "AudioDecoder"):
-        # Tenta injetar o AudioDecoder de volta para o namespace onde o pyannote procura
-        try:
-            from torchaudio.io import AudioReader as AudioDecoder
-            torchaudio.AudioDecoder = AudioDecoder
-        except ImportError:
-            # Se nem o AudioReader existir, cria um dummy para evitar o crash de Nome
-            class DummyAudioDecoder:
-                def __init__(self, *args, **kwargs): pass
-                @property
-                def metadata(self): return None
-            torchaudio.AudioDecoder = DummyAudioDecoder
-    # Injeta também no builtins para garantir visibilidade global
-    import builtins
-    if not hasattr(builtins, "AudioDecoder"):
-        builtins.AudioDecoder = torchaudio.AudioDecoder
-except Exception:
-    pass
-
 # ==============================================================================
 
 from pyannote.audio import Pipeline
@@ -99,14 +76,14 @@ class SpeakerDiarizer:
                 # Força Legacy
                 model_name = "pyannote/speaker-diarization-3.1"
                 logging.info(f"Usando modelo OFICIAL (Legacy): {model_name}")
-                self.pipeline = Pipeline.from_pretrained(model_name, token=self.token).to(torch.device(device))
+                self.pipeline = Pipeline.from_pretrained(model_name, use_auth_token=self.token).to(torch.device(device))
             
             else:
                 # Tenta Community-1 (Default)
                 model_name = "pyannote/speaker-diarization-community-1"
                 try:
                     logging.info(f"Tentando carregar modelo COMMUNITY: {model_name}")
-                    self.pipeline = Pipeline.from_pretrained(model_name, token=self.token).to(torch.device(device))
+                    self.pipeline = Pipeline.from_pretrained(model_name, use_auth_token=self.token).to(torch.device(device))
                     logging.info(f"✅ Modelo COMMUNITY carregado com sucesso!")
                 except Exception as e_comm:
                     logging.warning(f"⚠️ Falha ao carregar Community-1 ({e_comm}).")
@@ -114,7 +91,7 @@ class SpeakerDiarizer:
                     logging.info(f"🔄 Caindo para fallback LEGACY (3.1)...")
                     
                     fallback_model = "pyannote/speaker-diarization-3.1"
-                    self.pipeline = Pipeline.from_pretrained(fallback_model, token=self.token).to(torch.device(device))
+                    self.pipeline = Pipeline.from_pretrained(fallback_model, use_auth_token=self.token).to(torch.device(device))
 
             logging.info(f"Pipeline de Diarização carregado em: {device}")
         except Exception as e:
