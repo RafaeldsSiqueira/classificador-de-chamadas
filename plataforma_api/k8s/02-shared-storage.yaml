@@ -1,40 +1,42 @@
-# ==============================================================================
-# 📂 CONCEITO KUBERNETES #7: PERSISTENT VOLUME CLAIMS (Storage Compartilhado)
-# ==============================================================================
-# No Docker Compose, todos os containers rodam na mesma máquina física, então
-# compartilhar uma pasta `/tmp/uploads` é fácil.
-#
-# No Kubernetes (mesmo no Minikube), a arquitetura é feita para MÚLTIPLAS
-# MÁQUINAS (Nodes). Por padrão, cada Pod ganha seu próprio disco "efêmero"
-# e totalmente isolado. O /tmp/uploads da API é um disco diferente do
-# /tmp/uploads do Worker!
-#
-# Para que a API (que recebe o áudio) e o Worker (que processa) enxerguem
-# a mesma pasta, criamos "Discos Virtuais Compartilhados" chamados
-# PersistentVolumeClaims (PVC).
-# ==============================================================================
-
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: uploads-pvc            # Disco 1: Para os áudios temporários que a API recebe
+  name: uploads-pvc
   namespace: classificador
 spec:
   accessModes:
-    - ReadWriteOnce            # "Once" = Um único NODE. Como o Minikube é 1 node, todos os Pods nele podem acessar.
+    - ReadWriteOnce
   resources:
     requests:
-      storage: 5Gi             # 5GB para armazenar arquivos da fila
+      storage: 5Gi
+
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: rag-data-pv
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ""
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /mnt/rag-data
+    type: DirectoryOrCreate
 
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: rag-data-pvc           # Disco 2: Banco de dados vetorial do RAG
+  name: rag-data-pvc
   namespace: classificador
 spec:
   accessModes:
     - ReadWriteOnce
+  storageClassName: ""
+  volumeName: rag-data-pv
   resources:
     requests:
       storage: 2Gi
@@ -43,7 +45,7 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: relatorios-pvc         # Disco 3: CSVs gerados, compartilhados para download
+  name: relatorios-pvc
   namespace: classificador
 spec:
   accessModes:
@@ -51,3 +53,4 @@ spec:
   resources:
     requests:
       storage: 1Gi
+

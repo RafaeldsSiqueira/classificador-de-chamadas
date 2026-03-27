@@ -32,7 +32,7 @@ spec:
     kind: Deployment
     name: classificador-worker     # Aponta para o Worker do Whisper
   minReplicas: 1                   # Sempre 1 Worker acordado (pronto para processar)
-  maxReplicas: 1                   # LIMITADO A 1 no Minikube para evitar OOMKill (Node tem 16GB, Worker usa 10GB)
+  maxReplicas: 22                   # LIMITADO A 1 no Minikube para evitar OOMKill (Node tem 16GB, Worker usa 10GB)
   metrics:
     # Escala quando CPU média dos Workers passar de 70%
     # NOTA: Memória removida como métrica — o Whisper Large usa ~4GB após carregar

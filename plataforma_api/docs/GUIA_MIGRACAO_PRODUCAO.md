@@ -116,6 +116,22 @@ No `docker-compose.yml`, o Frontend já nasce apontando para o nome interno da r
 ```
 Para acessar o painel de qualquer lugar, basta abrir no navegador: `http://IP_DO_SERVIDOR:8501`. O Frontend interno magicamente vai falar com a API localmente.
 
+(Criar uma ponte contínua)
+Se esse servidor vai ficar ligado 24/7 e você não quer se preocupar em ficar mantendo terminais abertos rodando port-forward, a melhor tática é usar um pequeno recurso de rede (socat) para escutar permanentemente a porta 8501 do seu Ubuntu/VPN e empurrar tudo para dentro do Minikube.
+
+Rode isso uma única vez no terminal:
+
+bash
+minikube_ip=$(minikube ip)
+sudo docker run -d --name vpn-proxy --restart unless-stopped -p 8501:80 alpine/socat tcp-listen:80,fork,reuseaddr tcp:$minikube_ip:80
+O que isso faz? Isso cria um container super-leve chamado vpn-proxy que "captura" quando alguém na sua VPN acessar o IP 172.28.20.70:8501 e roteia a magia, de forma embutida e permanente, pro Ingress (porta 80) dentro do Minikube. Se a VM reiniciar, ele religa automaticamente!
+
+Depois de rodar qualquer uma das duas opções, seu print com o ERR_CONNECTION_REFUSED vai sumir e a interface do Classificador de Chamadas vai aparecer redondinha!
+
+
+
+
+
 ### Cenário B: Instalações Separadas (API num servidor pesado, Frontend num servidor leve)
 Se você decidiu separar fisicamente (instalou a API na máquina 192.168.1.100 e o Frontend na sua máquina local):
 1. No servidor Frontend, edite o `plataforma_api/docker-compose.yml`.

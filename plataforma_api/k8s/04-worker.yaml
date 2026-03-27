@@ -64,13 +64,23 @@ spec:
                 secretKeyRef:
                   name: app-secrets
                   key: hf-token
+
+            - name: OMP_NUM_THREADS
+              value: "6"
+            - name: MKL_NUM_THREADS
+              value: "6"
+            - name: TORCH_NUM_THREADS
+              value: "6"
+            - name: NUMBA_NUM_THREADS
+              value: "6"
+            
           resources:
             requests:
               memory: "4Gi"    # Whisper Large-v3-Turbo exige ~3GB mínimo
-              cpu: "1000m"     # 1 CPU core mínimo para não engasgar
+              cpu: "3000m"     # 1 CPU core mínimo para não engasgar
             limits:
-              memory: "10Gi"    # Aumentado para 10GB para suportar Pyannote em audios maiores
-              cpu: "3000m"     # Máximo 3 cores
+              memory: "6.5Gi"    # Aumentado para 6GB para suportar Pyannote em audios maiores
+              cpu: "6000m"     # Máximo  cores
           volumeMounts:
             - name: uploads-storage
               mountPath: /tmp/uploads
