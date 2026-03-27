@@ -64,14 +64,22 @@ spec:
                 secretKeyRef:
                   name: app-secrets
                   key: hf-token
+            - name: OMP_NUM_THREADS
+              value: "6"
+            - name: MKL_NUM_THREADS
+              value: "6"
+            - name: TORCH_NUM_THREADS
+              value: "6"
+            - name: NUMBA_NUM_THREADS
+              value: "6"
           resources:
             requests:
-              memory: "3Gi"    # Whisper Large-v3-Turbo exige ~3GB mínimo
-              cpu: "1000m"     # 1 CPU core mínimo para não engasgar
+              memory: "5Gi"    # Whisper Large-v3-Turbo exige ~3GB mínimo + buffer de carregamento
+              cpu: "3000m"     # 3 CPU core mínimo para não engasgar o carregamento paralelo
             limits:
-              memory: "6Gi"    # Máximo 6GB (para picos com Pyannote + LLM)
-              cpu: "3000m"     # Máximo 3 cores
-              # nvidia.com/gpu: 1 # <--- DESCOMENTE AQUI PARA USAR GPU NVIDIA
+              memory: "9Gi"    # Máximo 9GB (para picos com Pyannote + LLM + Vetores 384) e OOM mitigado no cluster
+              cpu: "6000m"     # Limitador teto de 6 cores (preservando host)
+              # nvidia.com/gpu: "1" # <--- DESCOMENTE AQUI PARA USAR GPU NVIDIA EM MAQUINAS FUTURAS
           volumeMounts:
             - name: uploads-storage
               mountPath: /tmp/uploads

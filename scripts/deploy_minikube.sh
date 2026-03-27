@@ -36,8 +36,8 @@ fi
 
 # Checar se Minikube já está rodando
 if ! minikube status | grep -q "host: Running"; then
-    echo "⚙️  Ligando Turbinas: Subindo Minikube com 4-6 CPUs e 8GB de RAM..."
-    minikube start --memory=8192 --cpus=4 --disk-size=30g --driver=docker
+    echo "⚙️  Ligando Turbinas: Subindo Minikube com 12 CPUs e 20GB de RAM..."
+    minikube start --memory=20000 --cpus=12 --disk-size=40g --driver=docker
 fi
 
 echo "🔌 Ativando Roteamento (Ingress & Metrics)..."

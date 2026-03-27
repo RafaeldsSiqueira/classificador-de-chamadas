@@ -28,13 +28,31 @@ spec:
 
 ---
 apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: rag-data-pv
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: ""          # Impede discos dinâmicos do Minikube
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /mnt/rag-data         # Roteamento direto do mount nativo
+    type: DirectoryOrCreate
+
+---
+apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: rag-data-pvc           # Disco 2: Banco de dados vetorial do RAG
+  name: rag-data-pvc           # Disco 2: Banco de dados vetorial do RAG (Ponte Ativa)
   namespace: classificador
 spec:
   accessModes:
     - ReadWriteOnce
+  storageClassName: ""
+  volumeName: rag-data-pv
   resources:
     requests:
       storage: 2Gi

@@ -32,7 +32,7 @@ spec:
     kind: Deployment
     name: classificador-worker     # Aponta para o Worker do Whisper
   minReplicas: 1                   # Sempre 1 Worker acordado (pronto para processar)
-  maxReplicas: 5                   # Até 5 Workers simultâneos em picos de carga
+  maxReplicas: 2                   # Até 2 Workers simultâneos em picos de carga (Teto de 18GB de RAM combinados)
   metrics:
     # Escala quando CPU média dos Workers passar de 70%
     # NOTA: Memória removida como métrica — o Whisper Large usa ~4GB após carregar
@@ -60,7 +60,7 @@ spec:
     kind: Deployment
     name: classificador-api
   minReplicas: 2                   # Mínimo 2 (Alta Disponibilidade sempre ativa)
-  maxReplicas: 8                   # Máximo 8 APIs em paralelo para rajadas de requests
+  maxReplicas: 6                   # Máximo 6 APIs em paralelo para rajadas de requests
   metrics:
     - type: Resource
       resource:
