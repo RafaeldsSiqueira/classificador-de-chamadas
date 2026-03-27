@@ -16,9 +16,9 @@ Para resolver isso, exclua o container de proxy atual e recrie-o, "amarrando-o" 
 # 1. Para e deleta o proxy atual
 sudo docker rm -f vpn-proxy
 
-# 2. Recria amarrado APENAS ao IP da VPN (substitua pelo IP correto caso mude)
+# 2. Recria escutando nativamente na placa da VPN (--network host)
 minikube_ip=$(minikube ip)
-sudo docker run -d --name vpn-proxy --restart unless-stopped -p 172.28.20.70:8501:80 alpine/socat tcp-listen:80,fork,reuseaddr tcp:$minikube_ip:80
+sudo docker run -d --name vpn-proxy --restart unless-stopped --network host alpine/socat tcp-listen:8501,bind=172.29.20.70,fork,reuseaddr tcp:$minikube_ip:80
 ```
 
 **Efeito:** Se alguém tentar acessar através do IP público da máquina, a conexão será recusada pelo sistema operacional. A aplicação só estará disponível para quem digitar `http://172.28.20.70:8501` estando devidamente conectado à VPN corporativa. Dessa forma, a VM e os containers (API, Worker) mantêm o acesso absoluto à internet, mas a entrada (Dashboard) se blinda contra o tráfego público.
@@ -98,9 +98,9 @@ Para deixar o acesso limpo apenas como `http://classificador.vpndaempresa.com`, 
 # Deleta o proxy que escutava na porta 8501
 sudo docker rm -f vpn-proxy
 
-# Recria amarrando a porta padrão de internet (80)
+# Recria amarrando a porta padrão de internet (80) nativamente (--network host)
 minikube_ip=$(minikube ip)
-sudo docker run -d --name vpn-proxy --restart unless-stopped -p 172.28.20.70:80:80 alpine/socat tcp-listen:80,fork,reuseaddr tcp:$minikube_ip:80
+sudo docker run -d --name vpn-proxy --restart unless-stopped --network host alpine/socat tcp-listen:80,bind=172.29.20.70,fork,reuseaddr tcp:$minikube_ip:80
 ```
 
 Feito isso, o seu sistema estará acessível pelo domínio amigável limpo, protegido pelas regras de VPN que você escolheu acima!
