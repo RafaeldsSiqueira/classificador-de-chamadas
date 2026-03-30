@@ -663,26 +663,21 @@ def show_audit():
             active_icon = "🤖" if "MÁQUINA" in active_cat else "👤" if "HUMANO" in active_cat else "😶" if "MUDO" in active_cat else "📚" if "PADRÃO" in active_cat else "❓"
             current_label = f"{active_icon} {active_fn[:50]} | {active_cat} • {active_dur}"
 
-        # Usa session_state nativo do selectbox via 'key' para evitar double click
-        def on_call_change():
-            sel = st.session_state.get('call_selector')
-            if sel and sel != "— Selecione uma chamada —" and sel in call_map:
-                st.session_state['active_call'] = call_map[sel]
-
         default_idx = options.index(current_label) if current_label in options else 0
 
-        st.selectbox(
+        selected_label = st.selectbox(
             "", 
             options, 
             index=default_idx, 
-            label_visibility="collapsed", 
-            key='call_selector',
-            on_change=on_call_change
+            label_visibility="collapsed"
         )
         
-        # Fallback de inicialização se vazio
-        if 'active_call' not in st.session_state and default_idx > 0:
-            st.session_state['active_call'] = call_map[options[default_idx]]
+        # Atualiza a chamada selecionada em tempo real (Sem callbacks que "congelam" estados)
+        if selected_label and selected_label != "— Selecione uma chamada —":
+            st.session_state['active_call'] = call_map[selected_label]
+        else:
+            if 'active_call' in st.session_state:
+                del st.session_state['active_call']
 
     # Player area — full width below the dropdown
     if 'active_call' in st.session_state and st.session_state['active_call']:
