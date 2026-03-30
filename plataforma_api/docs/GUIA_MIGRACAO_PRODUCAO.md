@@ -18,7 +18,7 @@ Isso vai criar um arquivo chamado `classificador_producao_YYYYMMDD.zip` na raiz 
 Dentro dele estarão apenas as pastas obrigatórias:
 *   📁 **`src/`**: Código Fonte
 *   📁 **`scripts/`**: Scripts de Automação
-*   📁 **`data/`**: Cérebro do RAG (Padrões conhecidos - CRÍTICO!)
+*   📁 **`data/`**: Cérebro do RAG — inclui `vector_store.json` (backup) e `chroma_db/` (banco vetorial ChromaDB) — **CRÍTICO!**
 *   📁 **`plataforma_api/`**: Servidor API, Worker e Frontend Dashboard
 *   📄 **`requirements.txt`** e arquivos `.env`
 
@@ -58,11 +58,19 @@ Com os arquivos copiados e o `.env` criado, abra o terminal na pasta `meu_classi
 
 Se a sua VM for nova (Ubuntu ou Debian), você precisará instalar o motor Docker e as ferramentas básicas de compactação antes de rodar o deploy:
 
-1.  **Instalar Docker, Unzip e Curl:**
+1.  **Instalar Docker, Unzip, Curl e Pip:**
     ```bash
-    sudo apt update && sudo apt install docker.io unzip curl -y
+    sudo apt update && sudo apt install docker.io unzip curl python3-pip -y
     ```
-2.  **Configurar Permissões (Opcional, mas Recomendado):**
+2.  **Instalar dependências de IA (ChromaDB + Sentence Transformers):**
+    ```bash
+    pip3 install "chromadb>=1.0.0" "sentence-transformers>=2.2.0" --break-system-packages
+    ```
+3.  **Migrar banco vetorial para ChromaDB (1 vez só):**
+    ```bash
+    python3 scripts/migrar_rag_para_chroma.py --force
+    ```
+4.  **Configurar Permissões do Docker (Opcional, mas Recomendado):**
     Para rodar o deploy sem precisar de `sudo` o tempo todo:
     ```bash
     sudo usermod -aG docker $USER
@@ -249,14 +257,36 @@ Se estiver usando a opção de deploy via Kubernetes (`deploy_minikube.sh`), o p
 
 ## 🔍 8. Diagnóstico: O que fazer se o Deploy parecer "parado"?
 
-O script de deploy v4.1 é **silencioso por padrão** (ele joga os logs para o `/dev/null` para manter a tela limpa). Se você estiver em uma rede lenta, o passo `1/3` ou `2/3` pode levar 20 minutos ou mais.
+O script de deploy v4.2 é **silencioso por padrão** (ele joga os logs para o `/dev/null` para manter a tela limpa). Se você estiver em uma rede lenta, o passo `1/3` ou `2/3` pode levar 20 minutos ou mais.
 
-### 8.1 Como verificar se o Docker está trabalhando
-Se a tela não se mexer, abra um novo terminal na VM e rode:
+### 8.0 Monitorar imagens durante o build
+
+> ⚠️ As imagens são construídas **dentro do Docker do Minikube**, por isso `docker images` no terminal normal não mostra nada. Use o contexto correto:
+
 ```bash
-# Se o %CPU estiver alto, ele está baixando/instalando em silêncio
-ps aux | grep "docker build" | grep -v grep
+# Entrar no contexto docker do Minikube
+eval $(minikube docker-env)
+
+# Ver as imagens e quando foram construídas
+docker images | grep meu-classificador
+# Coluna "CREATED" mostra o progresso: "2 minutes ago" = phase concluída
+
+# Voltar ao contexto normal
+eval $(minikube docker-env -u)
 ```
+
+**Ver CPU do Minikube (indica build ativo):**
+```bash
+docker stats --no-stream
+# minikube com ~20-30% CPU = build acontecendo
+```
+
+**Tempo estimado por fase:**
+| Fase | Imagem | Tempo |
+|------|--------|-------|
+| 1 | `meu-classificador-api` | ~5-10 min |
+| 2 | `meu-classificador-worker` | ~15-25 min |
+| 3 | `meu-classificador-frontend` | ~3-5 min |
 
 ### 8.2 Como ver o progresso real (Debug)
 Se quiser cancelar o script (Ctrl+C) e rodar o build vendo todas as mensagens na tela, use os comandos manuais:
@@ -284,8 +314,23 @@ Após os 3 builds acima terminarem com sucesso, as imagens estarão no cache do 
 ```
 *O script detectará que as imagens já existem e passará direto para a criação dos containers e serviços K8s.*
 
+### 8.4 Validação Final
+```bash
+# Pods todos Running?
+kubectl get pods -n classificador
+
+# ChromaDB carregou no worker?
+kubectl logs deployment/classificador-worker -n classificador | grep -E "ChromaDB|padrões"
+# Esperado: "RAG: ChromaDB carregado com 38 padrões na memória."
+
+# Zero erros de shape?
+kubectl logs deployment/classificador-worker -n classificador | grep -i "shape"
+# Esperado: nenhuma linha
+```
+
 ---
-*Documentação v4.1 - Classificador de Chamadas Híbrido* 🤖🦾
+*Documentação v4.2 - Classificador de Chamadas Híbrido* 🤖🦾
+
 
 
 
