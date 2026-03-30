@@ -1,4 +1,4 @@
-# Manual do Usuário - Classificador de Chamadas
+# Manual do Usuário - Classificador de Chamadas v4.2
 
 Este documento explica como ler e interpretar os dados gerados pelo sistema de classificação de chamadas.
 
@@ -44,7 +44,7 @@ Se a coluna **metodo** mostrar `IA: ...`, significa que o áudio era complexo e 
 
 ---
 
-## ⚠️ Instalação e Implantação (v4.1+)
+## ⚠️ Instalação e Implantação (v4.2+)
 
 O sistema pode ser implantado de três formas, dependendo da sua necessidade:
 
@@ -62,6 +62,43 @@ O sistema pode ser implantado de três formas, dependendo da sua necessidade:
 5. Aguarde o download dos modelos (~10-20 min no primeiro boot em máquinas s/ internet rápida).
 
 > **Token HuggingFace:** Obrigatório para diarização. Gere em [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) e adicione ao `.env` como `HF_TOKEN=hf_...`
+
+### 📦 Dependências de IA (ChromaDB + Sentence Transformers)
+
+A partir da **v4.2**, o sistema requer bibliotecas adicionais para o banco vetorial. Para instalar em qualquer servidor:
+
+```bash
+# Instalar pip (caso ainda não exista na VM)
+sudo apt update && sudo apt install -y python3-pip
+
+# Instalar dependências de IA do RAG
+pip3 install "chromadb>=1.0.0" --break-system-packages
+pip3 install "sentence-transformers>=2.2.0" --break-system-packages
+
+# Ou instalar TODO o requirements.txt de uma só vez:
+pip3 install -r requirements.txt --break-system-packages
+```
+
+### 🧠 Migração do Banco Vetorial (JSON → ChromaDB)
+
+Se o servidor ainda usa o banco antigo (`data/vector_store.json`), migre para o ChromaDB para eliminar erros de dimensão de vetores:
+
+```bash
+# Migra e recalcula todos os vetores (1 vez só)
+python3 scripts/migrar_rag_para_chroma.py --force
+
+# Verifica se migrou corretamente
+python3 -c "
+import chromadb
+client = chromadb.PersistentClient(path='data/chroma_db')
+print(f'✅ {client.get_collection(\"padroes_rag\").count()} padrões no ChromaDB')
+"
+```
+
+> **Resultado esperado:** `✅ 38 padrões no ChromaDB`
+> 
+> Após a migração, o sistema usa automaticamente o ChromaDB sem nenhuma alteração adicional.
+
 
 ---
 
@@ -330,3 +367,26 @@ No motor central (`src/classifier.py`), existe o parâmetro de Confiança/Simila
 *   `threshold = 0.62` (62% de Similaridade de Cosseno).
 
 Isso significa que o banco de Padrões Conhecidos (RAG) aceita até **38% de destruição sonora/fonética** na gravação. Contanto que a IA veja "62% de essência" de uma Caixa Postal da Vivo ali dentro, o sistema perdoa os erros ortográficos do Whisper e decreta que a ligação *É UMA MÁQUINA CONHECIDA*.
+
+---
+
+## 🧠 Heurísticas de Resgaste v4.2 (Novas Regras de Proteção)
+
+A partir da v4.2, o sistema conta com duas novas proteções automáticas que eliminam a classificação errada de URAs silenciosas como humanos.
+
+### Guilhotina Temporal
+
+**O problema:** URAs de retenção ("aguarde na linha") têm áudio longo mas pouquíssima fala. O Whisper transcrevia 1-2 palavras aleatórias e o sistema classificava como "HUMANO".
+
+**A solução:** Se um áudio tiver `duração >= 15 segundos` E a transcrição tiver `<= 2 palavras`, o sistema força automaticamente `ATENDIMENTO DE MÁQUINA`, ignorando o resultado do LLM.
+
+```
+Exemplo real resolvido:
+  Áudio: 25.6s       Transcrição: "números chamados"
+  Resultado: ATENDIMENTO DE MÁQUINA ✅ (antes: ATENDIMENTO HUMANO ❌)
+```
+
+### Veto Forense Absoluto
+
+O **Score Forense** (análise espectral física do áudio) agora tem **poder de veto** sobre a classificação. Se o score indicar máquina (`<= 0.3`) em uma chamada classificada como muda/silenciosa, ela é reclassificada automaticamente para `ATENDIMENTO DE MÁQUINA`.
+

@@ -1,4 +1,4 @@
-# 🎯 Classificador de Chamadas v4.1 (Plataforma Web & API)
+# 🎯 Classificador de Chamadas v4.2 (Plataforma Web & API)
 
 Sistema inteligente de roteamento e auditoria automática de chamadas telefônicas usando **Whisper Large-v3-Turbo**, **RAG semântico** e **Agentes LLM** (Google Gemini 2.5 Flash / Groq).
 
@@ -9,7 +9,16 @@ Sistema inteligente de roteamento e auditoria automática de chamadas telefônic
 
 ---
 
-## ✨ Novidades v4.1 (Março 2026)
+## ✨ Novidades v4.2 (Março 2026)
+
+🧠 **ChromaDB Nativo** - Banco vetorial persistente substitui o JSON legado (10x mais robusto e preciso)
+🛡️ **Guilhotina Temporal** - Áudios >= 15s com < 2 palavras transcritas são classificados como MÁQUINA automaticamente
+⚖️ **Veto Forense Absoluto** - Score Forense tem poder de veto sobre a transcrição em casos ambíguos
+⚡ **Nivelamento de Embeddings** - Dimensões padronizadas para 384 (MiniLM-L6-v2), eliminando Shape Mismatch
+🔧 **Smart RAG Guard** - Try/Except protege o worker contra falhas de dimensão do banco vetorial
+📦 **Dependências Explícitas** - `chromadb>=1.0.0` e `sentence-transformers>=2.2.0` oficializados no requirements
+
+### Novidades v4.1 (Março 2026):
 
 🌐 **Painel de Operação Web** - Streamlit completo com upload drag-and-drop e Player Visual
 🔌 **API REST Assíncrona** - Endpoints FastAPI para disparo de triagem via CRM (`/v1/classify`)
@@ -268,14 +277,18 @@ COM RAG (v3.0):
 meu_classificador/
 ├── src/                    # Código fonte
 │   ├── classifier.py       # Classificador base (DSP + Whisper)
-│   ├── classifier_llm.py   # + LLM (Gemini/Groq)
-│   ├── rag_search.py       # Motor RAG
+│   ├── classifier_llm.py   # + LLM (Gemini/Groq) + Heurísticas v4.2
+│   ├── rag_search.py       # Motor RAG (suporte ChromaDB + JSON fallback)
 │   ├── padroes_operadoras.py  # ✨ Padrões brasileiros
 │   └── generate_report.py  # Relatórios Excel
 ├── tests/                  # Testes e validação
-├── scripts/                # Utilitários (rebuild RAG, etc)
+├── scripts/                # Utilitários
+│   ├── migrar_rag_para_chroma.py  # ✨ Migração JSON → ChromaDB
+│   ├── reconstruir_rag.py         # Reconstrói base vetorial
+│   └── test_problematic_audios.py # Validação em lote (A/B Test)
 ├── data/
-│   └── vector_store.json   # Base vetorial RAG (23 padrões)
+│   ├── vector_store.json   # Base vetorial RAG legada (backup)
+│   └── chroma_db/          # ✨ Banco vetorial ChromaDB (38 padrões, 384 dims)
 ├── docs/                   # Documentação técnica
 │   └── DOCUMENTATION.md    # Documentação completa
 ├── relatorios/             # Relatórios Excel gerados
@@ -362,15 +375,39 @@ O sistema gera automaticamente relatórios profissionais:
 
 ## 🐛 Troubleshooting
 
-### RAG não está sendo usado
+### RAG não está sendo usado / Erros de Shape Mismatch
 
 ```bash
-# Verificar se base existe
-ls -lh data/vector_store.json
+# Verificar se o ChromaDB existe
+ls -lh data/chroma_db/
 
-# Reconstruir se necessário
-python scripts/reconstruir_rag.py \
-    --pasta "Audio de atendimento de padrão conhecido"
+# Se não existir ou Der erro de shape (384 vs 768 dims), migrar:
+python3 scripts/migrar_rag_para_chroma.py --force
+
+# Verificar integridade após migração:
+python3 -c "
+import chromadb
+client = chromadb.PersistentClient(path='data/chroma_db')
+col = client.get_collection('padroes_rag')
+print(f'✅ {col.count()} padrões no ChromaDB')
+"
+
+# Fallback: se chroma_db não existir, o sistema usa JSON legado automaticamente
+ls -lh data/vector_store.json
+```
+
+### ChromaDB não instalado
+
+```bash
+# Instalar pip primeiro (se necessário)
+sudo apt update && sudo apt install -y python3-pip
+
+# Instalar dependências de IA
+pip3 install "chromadb>=1.0.0" --break-system-packages
+pip3 install "sentence-transformers>=2.2.0" --break-system-packages
+
+# Ou instalar tudo de uma vez
+pip3 install -r requirements.txt --break-system-packages
 ```
 
 ### Whisper Medium não baixou
@@ -395,6 +432,9 @@ self.rag_threshold_direct = 0.70  # De 0.62 para 0.70
 ## 🔮 Roadmap Futuro
 
 ### v4.2+ (Q2 2026)
+- [x] ChromaDB nativo como backend vetorial
+- [x] Guilhotina temporal para URAs silenciosas longas
+- [x] Veto forense absoluto sobre a transcrição
 - [ ] Active Learning (feedback loop orgânico das classificações)
 - [ ] Clustering Automático de Padrões Acústicos
 - [ ] Fine-tuning Lora do Whisper-Turbo para sotaques regionais extremos
