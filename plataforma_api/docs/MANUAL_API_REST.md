@@ -48,6 +48,54 @@ Antes de integrar, é fundamental entender que a API **não classifica sozinha**
 └──────────────────────────────────────────────────────────────┘
 ```
 
+### Lógica Interna do Worker (Pipeline de Classificação v4.2)
+
+O Gateway da API enfileira o áudio, e a classificação real que o Worker executa segue essa árvore de decisão baseada na transcrição e na física do arquivo acústico:
+
+```mermaid
+flowchart TD
+    Start([Início: Arquivo de Áudio]) --> Whisper[Transcrição com VAD Leniente]
+    Whisper --> HasText{Tem Texto?}
+    
+    %% Tratamento de áudios sem transcrição (Ruído/Silêncio/Beep isolado)
+    Start -. "Duração Mínima & Beeps" .-> HeuristicasCurtas[Validação Curta]
+    HeuristicasCurtas -- "Beep -> Máquina | Silêncio -> Muda" --> Silent[Tratar Silêncio/Ruído]
+    
+    %% CAMADA 1: ANÁLISE SEMÂNTICA (Texto) - Rápida
+    HasText -- Sim --> CheckPadrao[Verificar Padrões de Texto]
+    subgraph "Camada 1: Texto (Rápida)"
+        CheckPadrao -->|src/padroes_operadoras.py| IsOperator{É Operadora?}
+        IsOperator -- Sim --> ClassOperator([FIM: ANÚNCIO DE OPERADORA])
+        
+        IsOperator -- Não --> CheckRAG[Busca Semântica RAG]
+        CheckRAG -- Sim --> ClassMachine([FIM: ATENDIMENTO DE MÁQUINA])
+    end
+    
+    %% CAMADA 2: ANÁLISE FORENSE (Áudio) - Profunda
+    HasText -- Não (Mudo?) --> Forensic
+    Silent --> Forensic
+    IsOperator -- Não --> Forensic
+    CheckRAG -- Não --> Forensic
+    
+    subgraph "Camada 2: Forense (src/forensic_analyzer.py)"
+        Forensic[Análise Forense] --> Spectral[Física: Espectrograma]
+        Forensic --> Diarization[Comportamento: Diarização]
+        
+        Spectral -->|Centroid/Rolloff| Score
+        Diarization -->|Overlap/Turnos| Score
+        
+        Score{Score Sintético}
+        Score -- "Score >= 0.0" --> RobotDefinite([FIM: ROBÔ/URA])
+        Score -- "Score <= -0.7" --> HumanDefinite([FIM: HUMANO])
+        
+        Score -- "Zona Cinza (-0.7 a 0.0)" --> LLM[Juiz Final: LLM]
+    end
+    
+    LLM --> Decision{Veredicto LLM}
+    Decision -- Humano --> ClassHuman([FIM: HUMANO])
+    Decision -- Robô --> ClassRobot([FIM: ROBÔ])
+```
+
 ### O que o CRM/Discador precisaria implementar?
 
 Para integrar um **sistema externo** (CRM, Discador, ERP) com este classificador, o fluxo mínimo necessário é:
@@ -339,3 +387,4 @@ Se a sua API roda no servidor `192.168.1.100` e você quer rodar o Frontend na s
 1. Mude a variável no seu `.env` ou `docker-compose.yml` local do frontend:
    `API_URL=http://192.168.1.100:8000`
 2. Garanta que o Firewall do servidor onde a API está permita tráfego na porta 8000.
+

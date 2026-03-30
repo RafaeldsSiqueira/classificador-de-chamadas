@@ -31,8 +31,8 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: classificador-worker     # Aponta para o Worker do Whisper
-  minReplicas: 1                   # Sempre 1 Worker acordado (pronto para processar)
-  maxReplicas: 2                   # LIMITADO A 1 no Minikube para evitar OOMKill (Node tem 16GB, Worker usa 10GB)
+  minReplicas: 2                   # Sempre 1 Worker acordado (pronto para processar)
+  maxReplicas: 3                   # LIMITADO A 1 no Minikube para evitar OOMKill (Node tem 16GB, Worker usa 10GB)
   metrics:
     # Escala quando CPU média dos Workers passar de 70%
     # NOTA: Memória removida como métrica — o Whisper Large usa ~4GB após carregar
@@ -43,7 +43,7 @@ spec:
         name: cpu
         target:
           type: Utilization
-          averageUtilization: 70   # 70% de CPU = Worker ocupado = hora de escalar
+          averageUtilization: 60   # 70% de CPU = Worker ocupado = hora de escalar
 
 ---
 # ==============================================================================
@@ -59,7 +59,7 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: classificador-api
-  minReplicas: 3                   # Mínimo 2 (Alta Disponibilidade sempre ativa)
+  minReplicas: 2                   # Mínimo 2 (Alta Disponibilidade sempre ativa)
   maxReplicas: 4                   # Máximo 8 APIs em paralelo para rajadas de requests
   metrics:
     - type: Resource

@@ -644,45 +644,32 @@ def show_audit():
         for c in calls:
             cat = c.get('cat', 'DESCONHECIDO')
             icon = "🤖" if "MÁQUINA" in cat else "👤" if "HUMANO" in cat else "😶" if "MUDO" in cat else "📚" if "PADRÃO" in cat else "❓"
+            
+            # Corta nomes muito longos mas anexa os ultimos 4 digitos do ID para garantir unicidade na lista
             short_name = c.get('filename', c.get('id', 'N/A'))
             if '_' in short_name and len(short_name) > 36:
                 short_name = short_name[37:]
-            label = f"{icon} {short_name[:50]} | {cat} • {c.get('dur', 'N/A')}"
+                
+            caller_id = c.get('id', '')[-4:]
+            label = f"{icon} {short_name[:40]} | {cat} • {c.get('dur', 'N/A')} [{caller_id}]"
+            
             call_map[label] = c
             options.append(label)
 
-        # Preserva a seleção anterior no selectbox
-        current_label = None
-        if 'active_call' in st.session_state:
-            active = st.session_state['active_call']
-            active_fn = active.get('filename', active.get('id', ''))
-            if '_' in active_fn and len(active_fn) > 36:
-                active_fn = active_fn[37:]
-            active_cat = active.get('cat', '')
-            active_dur = active.get('dur', '')
-            active_icon = "🤖" if "MÁQUINA" in active_cat else "👤" if "HUMANO" in active_cat else "😶" if "MUDO" in active_cat else "📚" if "PADRÃO" in active_cat else "❓"
-            current_label = f"{active_icon} {active_fn[:50]} | {active_cat} • {active_dur}"
-
-        # Usa session_state nativo do selectbox via 'key' para evitar double click
-        def on_call_change():
-            sel = st.session_state.get('call_selector')
-            if sel and sel != "— Selecione uma chamada —" and sel in call_map:
-                st.session_state['active_call'] = call_map[sel]
-
-        default_idx = options.index(current_label) if current_label in options else 0
-
-        st.selectbox(
+        # O Streamlit guarda o estado magicamente via 'key=', não precisamos bater cabeça calculando índice forçado (que trava a UI)
+        selected_label = st.selectbox(
             "", 
             options, 
-            index=default_idx, 
-            label_visibility="collapsed", 
-            key='call_selector',
-            on_change=on_call_change
+            key="audit_selectbox",
+            label_visibility="collapsed"
         )
         
-        # Fallback de inicialização se vazio
-        if 'active_call' not in st.session_state and default_idx > 0:
-            st.session_state['active_call'] = call_map[options[default_idx]]
+        # Atualiza a chamada selecionada
+        if selected_label and selected_label != "— Selecione uma chamada —":
+            st.session_state['active_call'] = call_map[selected_label]
+        else:
+            if 'active_call' in st.session_state:
+                del st.session_state['active_call']
 
     # Player area — full width below the dropdown
     if 'active_call' in st.session_state and st.session_state['active_call']:

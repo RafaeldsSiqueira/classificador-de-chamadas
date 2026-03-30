@@ -18,7 +18,7 @@ Isso vai criar um arquivo chamado `classificador_producao_YYYYMMDD.zip` na raiz 
 Dentro dele estarão apenas as pastas obrigatórias:
 *   📁 **`src/`**: Código Fonte
 *   📁 **`scripts/`**: Scripts de Automação
-*   📁 **`data/`**: Cérebro do RAG (Padrões conhecidos - CRÍTICO!)
+*   📁 **`data/`**: Cérebro do RAG — inclui `vector_store.json` (backup) e `chroma_db/` (banco vetorial ChromaDB) — **CRÍTICO!**
 *   📁 **`plataforma_api/`**: Servidor API, Worker e Frontend Dashboard
 *   📄 **`requirements.txt`** e arquivos `.env`
 
@@ -58,11 +58,19 @@ Com os arquivos copiados e o `.env` criado, abra o terminal na pasta `meu_classi
 
 Se a sua VM for nova (Ubuntu ou Debian), você precisará instalar o motor Docker e as ferramentas básicas de compactação antes de rodar o deploy:
 
-1.  **Instalar Docker, Unzip e Curl:**
+1.  **Instalar Docker, Unzip, Curl e Pip:**
     ```bash
-    sudo apt update && sudo apt install docker.io unzip curl -y
+    sudo apt update && sudo apt install docker.io unzip curl python3-pip -y
     ```
-2.  **Configurar Permissões (Opcional, mas Recomendado):**
+2.  **Instalar dependências de IA (ChromaDB + Sentence Transformers):**
+    ```bash
+    pip3 install "chromadb>=1.0.0" "sentence-transformers>=2.2.0" --break-system-packages
+    ```
+3.  **Migrar banco vetorial para ChromaDB (1 vez só):**
+    ```bash
+    python3 scripts/migrar_rag_para_chroma.py --force
+    ```
+4.  **Configurar Permissões do Docker (Opcional, mas Recomendado):**
     Para rodar o deploy sem precisar de `sudo` o tempo todo:
     ```bash
     sudo usermod -aG docker $USER
@@ -115,22 +123,6 @@ No `docker-compose.yml`, o Frontend já nasce apontando para o nome interno da r
       - API_URL=http://api:8000  # "api" é o nome do container no Docker
 ```
 Para acessar o painel de qualquer lugar, basta abrir no navegador: `http://IP_DO_SERVIDOR:8501`. O Frontend interno magicamente vai falar com a API localmente.
-
-(Criar uma ponte contínua)
-Se esse servidor vai ficar ligado 24/7 e você não quer se preocupar em ficar mantendo terminais abertos rodando port-forward, a melhor tática é usar um pequeno recurso de rede (socat) para escutar permanentemente a porta 8501 do seu Ubuntu/VPN e empurrar tudo para dentro do Minikube.
-
-Rode isso uma única vez no terminal:
-
-bash
-minikube_ip=$(minikube ip)
-sudo docker run -d --name vpn-proxy --restart unless-stopped -p 8501:80 alpine/socat tcp-listen:80,fork,reuseaddr tcp:$minikube_ip:80
-O que isso faz? Isso cria um container super-leve chamado vpn-proxy que "captura" quando alguém na sua VPN acessar o IP 172.28.20.70:8501 e roteia a magia, de forma embutida e permanente, pro Ingress (porta 80) dentro do Minikube. Se a VM reiniciar, ele religa automaticamente!
-
-Depois de rodar qualquer uma das duas opções, seu print com o ERR_CONNECTION_REFUSED vai sumir e a interface do Classificador de Chamadas vai aparecer redondinha!
-
-
-
-
 
 ### Cenário B: Instalações Separadas (API num servidor pesado, Frontend num servidor leve)
 Se você decidiu separar fisicamente (instalou a API na máquina 192.168.1.100 e o Frontend na sua máquina local):
@@ -203,33 +195,6 @@ A partir da **v4.1**, o sistema suporta orquestração via Kubernetes para alta 
    ```
 5. Para detalhes técnicos de cada manifesto, leia: `plataforma_api/k8s/README.md`.
 
-### Como atualizar chaves de API / Monitorar no Kubernetes
-
-Se você alterar o arquivo `.env` após o deploy (por exemplo, atualizar a chave Hugging Face), o Kubernetes não lerá a mudança automaticamente. Você deve forçar a injeção do novo segredo e reiniciar o pod:
-
-```bash
-# Entre na pasta raiz do projeto
-cd /home/rafael/meu_classificador
-source .env
-
-# Cria um novo segredo local e aplica no cluster, sobrescrevendo o antigo
-kubectl create secret generic app-secrets \
-  --from-literal=gemini-api-key="$GEMINI_API_KEY" \
-  --from-literal=groq-api-key="$GROQ_API_KEY" \
-  --from-literal=hf-token="$HF_TOKEN" \
-  --from-literal=api-key="${API_SECRET_KEY:-default123}" \
-  -n classificador \
-  --dry-run=client -o yaml | kubectl apply -f -
-
-# Reinicia graciosamente os Workers. O novo Pod vai nascer consumindo a chave nova!
-kubectl rollout restart deployment classificador-worker -n classificador
-```
-
-Para ver o que a IA está processando em tempo real (Logs detalhados de diarização e RAG):
-```bash
-kubectl logs -f deployment/classificador-worker -n classificador
-```
-
 ---
 
 ## 🚀 7. Passo a Passo: Suporte a GPU NVIDIA (Alta Performance)
@@ -292,14 +257,36 @@ Se estiver usando a opção de deploy via Kubernetes (`deploy_minikube.sh`), o p
 
 ## 🔍 8. Diagnóstico: O que fazer se o Deploy parecer "parado"?
 
-O script de deploy v4.1 é **silencioso por padrão** (ele joga os logs para o `/dev/null` para manter a tela limpa). Se você estiver em uma rede lenta, o passo `1/3` ou `2/3` pode levar 20 minutos ou mais.
+O script de deploy v4.2 é **silencioso por padrão** (ele joga os logs para o `/dev/null` para manter a tela limpa). Se você estiver em uma rede lenta, o passo `1/3` ou `2/3` pode levar 20 minutos ou mais.
 
-### 8.1 Como verificar se o Docker está trabalhando
-Se a tela não se mexer, abra um novo terminal na VM e rode:
+### 8.0 Monitorar imagens durante o build
+
+> ⚠️ As imagens são construídas **dentro do Docker do Minikube**, por isso `docker images` no terminal normal não mostra nada. Use o contexto correto:
+
 ```bash
-# Se o %CPU estiver alto, ele está baixando/instalando em silêncio
-ps aux | grep "docker build" | grep -v grep
+# Entrar no contexto docker do Minikube
+eval $(minikube docker-env)
+
+# Ver as imagens e quando foram construídas
+docker images | grep meu-classificador
+# Coluna "CREATED" mostra o progresso: "2 minutes ago" = phase concluída
+
+# Voltar ao contexto normal
+eval $(minikube docker-env -u)
 ```
+
+**Ver CPU do Minikube (indica build ativo):**
+```bash
+docker stats --no-stream
+# minikube com ~20-30% CPU = build acontecendo
+```
+
+**Tempo estimado por fase:**
+| Fase | Imagem | Tempo |
+|------|--------|-------|
+| 1 | `meu-classificador-api` | ~5-10 min |
+| 2 | `meu-classificador-worker` | ~15-25 min |
+| 3 | `meu-classificador-frontend` | ~3-5 min |
 
 ### 8.2 Como ver o progresso real (Debug)
 Se quiser cancelar o script (Ctrl+C) e rodar o build vendo todas as mensagens na tela, use os comandos manuais:
@@ -327,198 +314,24 @@ Após os 3 builds acima terminarem com sucesso, as imagens estarão no cache do 
 ```
 *O script detectará que as imagens já existem e passará direto para a criação dos containers e serviços K8s.*
 
----
-
-## 9. ⚡ Aumentar Velocidade: Mais Workers em Paralelo
-
-Por padrão, o sistema roda **1 Worker** por vez para garantir estabilidade. Para processar mais áudios em paralelo, você precisa editar 2 arquivos:
-
-### 9.1 Quantidade de Workers — `plataforma_api/k8s/06-hpa.yaml`
-
-```yaml
-spec:
-  minReplicas: 1        # Sempre 1 worker ligado
-  maxReplicas: 1        # ← MUDE ESTE para 2, 3, 4...
-```
-
-O HPA cria Workers automaticamente quando a CPU passar de 70%.
-
-### 9.2 Memória por Worker — `plataforma_api/k8s/04-worker.yaml`
-
-```yaml
-resources:
-  requests:
-    memory: "4Gi"   # Reserva por worker
-  limits:
-    memory: "10Gi"  # Máximo por worker (Whisper + Pyannote)
-```
-
-### 9.3 Cálculo Obrigatório de RAM Antes de Escalar
-
-> **Nunca aumente `maxReplicas` sem fazer esta conta!**
-
-```
-RAM total do servidor ÷ 10GB por worker = máximo seguro de workers
-
-Exemplos:
-  16GB  ÷ 10GB = 1 worker  → maxReplicas: 1  (Minikube local)
-  32GB  ÷ 10GB = 3 workers → maxReplicas: 3
-  64GB  ÷ 10GB = 6 workers → maxReplicas: 5  (deixe sempre 14GB de folga)
- 128GB  ÷ 10GB = 12 workers → maxReplicas: 10
-```
-
-Se ultrapassar o limite de RAM, o Linux vai matar os Workers com **OOMKilled** (Exit Code 137), derrubando o processamento em cascata.
-
-### 9.4 Aplicar as Mudanças
-
-> ✅ **Não é necessário rebuild de imagem Docker nem reiniciar nada manualmente.**
-> Basta editar os arquivos e rodar os 2 comandos abaixo — o Kubernetes lê as novas configurações e aplica sozinho.
-
+### 8.4 Validação Final
 ```bash
-kubectl apply -f plataforma_api/k8s/04-worker.yaml
-kubectl apply -f plataforma_api/k8s/06-hpa.yaml
-```
+# Pods todos Running?
+kubectl get pods -n classificador
 
-O que acontece automaticamente:
-- **Se aumentou `maxReplicas`** → novos Workers são criados quando a CPU do cluster subir acima de 70%
-- **Se alterou memória** → os pods existentes são recriados com a nova cota (Rolling Update sem queda de serviço)
+# ChromaDB carregou no worker?
+kubectl logs deployment/classificador-worker -n classificador | grep -E "ChromaDB|padrões"
+# Esperado: "RAG: ChromaDB carregado com 38 padrões na memória."
 
----
-
-## 10. 🧠 Ativar o RAG (Base de Padrões Conhecidos)
-
-O `vector_store.json` contém os padrões de áudio já aprendidos pelo sistema. Ele **não é carregado automaticamente** no cluster — é necessário copiá-lo manualmente para o volume do Kubernetes após o deploy.
-
-### 10.1 Verificar se o RAG está ativo
-
-```bash
-kubectl exec deployment/classificador-worker -n classificador -- ls -lh /app/data/
-```
-
-- Se a pasta estiver **vazia** (`total 0`): RAG inativo → siga o passo 10.2
-- Se mostrar `vector_store.json`: RAG ativo ✅
-
-Você também pode confirmar nos logs do Worker:
-```
-RAG: Base vetorial carregada! X padrões indexados.  ← RAG ATIVO
-RAG: Base vetorial não encontrada. RAG inativo.     ← RAG INATIVO
-```
-
-### 10.2 Carregar o vector_store.json no cluster
-
-Na pasta raiz do projeto, rode:
-```bash
-kubectl cp data/vector_store.json \
-  classificador/$(kubectl get pod -l app=classificador-worker -n classificador -o jsonpath="{.items[0].metadata.name}"):/app/data/vector_store.json
-```
-
-### 10.3 Confirmar que foi carregado
-
-```bash
-kubectl exec deployment/classificador-worker -n classificador -- python3 -c \
-  "import json; d=json.load(open('/app/data/vector_store.json')); print(f'✅ RAG ativo! Padrões: {len(d)}')"
-```
-
-> ⚠️ O volume `rag-data-pvc` é **persistente** — o arquivo sobrevive a restarts do pod. Mas se recriar o cluster do zero, execute estes passos novamente.
-
----
-
-## 11. 📁 Gestão de Relatórios (CSVs, Excel, IA)
-
-Todos os relatórios gerados via painel são salvos em um **Volume Persistente (`relatorios-pvc`)**. Isso garante que os arquivos não se percam se o pod reiniciar e que todos os serviços (API e Frontend) vejam os mesmos arquivos.
-
-- **Caminho Interno nos Pods:** `/app/relatorios/`
-
-### 🧹 Como apagar os relatórios? (Zerar Base)
-
-No painel (Frontend), existem dois botões com funções diferentes:
-
-1.  **Botão "🗑️ Limpar" (ao lado da seleção):** apenas reseta a sua tela. **NÃO apaga nenhum arquivo** do servidor. Útil para limpar a seleção atual.
-2.  **Botão "🗑️ Zerar Gráficos e Registros" (em Ferramentas Administrativas):** Esse é o comando real de limpeza. Ele apaga os resultados do banco de dados (Redis) e **deleta todos os arquivos físicos** (.csv, .xlsx, .md) da pasta de relatórios. Use com cautela!
-
-### 📋 Comandos Úteis para Gestão via Terminal
-
-**1. Listar relatórios existentes no servidor:**
-```bash
-kubectl exec deployment/classificador-api -n classificador -- ls -lh /app/relatorios/
-```
-
-**2. Baixar um relatório para seu computador local:**
-```bash
-# Primeiro, pegue o nome real do pod da API
-export API_POD=$(kubectl get pod -l app=classificador-api -n classificador -o jsonpath="{.items[0].metadata.name}")
-
-# Depois, copie o arquivo desejado
-kubectl cp classificador/${API_POD}:/app/relatorios/NOME_DO_ARQUIVO.xlsx ./meu_relatorio_local.xlsx
-```
-
-**3. Limpar relatórios antigos via terminal (Cuidado!):**
-```bash
-kubectl exec deployment/classificador-api -n classificador -- rm /app/relatorios/*.csv
+# Zero erros de shape?
+kubectl logs deployment/classificador-worker -n classificador | grep -i "shape"
+# Esperado: nenhuma linha
 ```
 
 ---
+*Documentação v4.2 - Classificador de Chamadas Híbrido* 🤖🦾
 
-## 12. 🚀 Portabilidade: Como usar em um novo projeto
 
-Se você quiser clonar este repositório para usar em outro projeto ou servidor, siga estes **3 passos obrigatórios** para o motor funcionar:
-
-1.  **Configurações (.env):** O arquivo `.env` não sobe para o Git por segurança. Você precisará criá-lo na raiz do novo projeto com as suas chaves (`GEMINI_API_KEY`, `GROQ_API_KEY`, `HF_TOKEN`, etc.).
-2.  **RAG (Base de Padrões):** O banco `vector_store.json` também é ignorado pelo Git devido ao seu tamanho. Você deve:
-    *   Copiar o seu `vector_store.json` atual para a pasta `data/` do novo projeto.
-    *   Seguir os comandos da **Seção 10** deste guia para carregar o arquivo no volume do Kubernetes após o primeiro deploy.
-3.  **Deploy:** Com o Minikube e Docker rodando, basta executar:
-    ```bash
-    ./scripts/deploy_minikube.sh
-    ```
-    O script subirá automaticamente o Redis, a API, o Worker e o Frontend, deixando o sistema pronto para uso.
-
----
-
-## 13. 🧹 Manutenção e Limpeza (Parar/Apagar)
-
-Se você precisar parar o sistema ou remover os containers do seu cluster Kubernetes:
-
-### 13.1 Parar o sistema temporariamente
-Se você quer que as configurações continuem lá, mas os containers parem de rodar:
-```bash
-kubectl scale deployment/classificador-api --replicas=0 -n classificador
-kubectl scale deployment/classificador-worker --replicas=0 -n classificador
-kubectl scale deployment/classificador-frontend --replicas=0 -n classificador
-```
-
-### 13.2 Apagar tudo (Remove os containers e serviços)
-Para remover completamente a infraestrutura do cluster (exceto os dados persistentes):
-```bash
-kubectl delete -f plataforma_api/k8s/
-```
-*Isso apaga os Pods, Deployments, HPAs e Services.*
-
-### 13.3 Reiniciar um container específico
-Se um pod estiver travado, basta deletá-lo. O Kubernetes criará um novo automaticamente em segundos:
-```bash
-kubectl delete pod <NOME_DO_POD> -n classificador
-```
-
-### 13.4 Limpar TUDO (Reset Completo da Máquina)
-Se você quer deixar a máquina **zero bala** para um novo deploy, removendo inclusive seus relatórios e bancos de dados:
-
-**A. Remover infra e dados:**
-```bash
-kubectl delete -f plataforma_api/k8s/
-kubectl delete pvc --all -n classificador
-```
-*Atenção: O comando `delete pvc` apaga os arquivos de relatórios e a base RAG que enviamos.*
-
-**B. (Opcional) Limpar o Minikube do zero:**
-Se quiser resetar o cluster inteiro e começar do absoluto zero:
-```bash
-minikube delete
-minikube start --cpus 8 --memory 16384
-```
-
----
-*Documentação v4.1 - Classificador de Chamadas Híbrido* 🤖🦾
 
 
 

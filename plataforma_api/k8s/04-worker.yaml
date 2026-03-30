@@ -29,7 +29,12 @@ metadata:
     app: classificador-worker
     component: whisper-processor
 spec:
-  replicas: 1        # Começa com 1. O HPA escala até 5 automaticamente.
+  replicas: 3        # Começa com 2 para processamento mais rápido (alinha com o HPA minReplicas: 2)
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       app: classificador-worker
@@ -38,17 +43,20 @@ spec:
       labels:
         app: classificador-worker
     spec:
+      terminationGracePeriodSeconds: 120    # ⏳ NOVO: Aguarda terminar o áudio atual (até 2 mins) antes de matar o pod
       containers:
         - name: worker
-          image: docker.io/library/meu-classificador-worker:latest
+          image: meu-classificador-worker:latest
           imagePullPolicy: IfNotPresent
-          command: ["python3", "scripts/worker_redis.py"]
+          command: ["python3", "-u", "scripts/worker_redis.py"] # 📝 NOVO: -u faz stdout unbuffered
           # Injeta as variáveis do ConfigMap
           envFrom:
             - configMapRef:
                 name: app-config
           # Injeta as variáveis individuais do Secret
           env:
+            - name: PYTHONUNBUFFERED # 📝 NOVO: Força logs a saírem instantaneamente
+              value: "1"
             - name: GEMINI_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -64,23 +72,22 @@ spec:
                 secretKeyRef:
                   name: app-secrets
                   key: hf-token
-
             - name: OMP_NUM_THREADS
-              value: "6"
+              value: "4"
             - name: MKL_NUM_THREADS
-              value: "6"
+              value: "4"
             - name: TORCH_NUM_THREADS
-              value: "6"
+              value: "4"
             - name: NUMBA_NUM_THREADS
-              value: "6"
-            
+              value: "4"
           resources:
             requests:
-              memory: "4Gi"    # Whisper Large-v3-Turbo exige ~3GB mínimo
-              cpu: "3000m"     # 1 CPU core mínimo para não engasgar
+              memory: "3072Mi" # Otimizado: Whisper v3 Turbo e Pyannote em áudios curtos consomem ~3 a 3.5GB
+              cpu: "1500m"     # Ajustado para permitir que 2 workers subam facilmente em paralelo
             limits:
-              memory: "6.5Gi"    # Aumentado para 6GB para suportar Pyannote em audios maiores
-              cpu: "6000m"     # Máximo  cores
+              memory: "5120Mi" # Reduzido de 6.5GB para 5.5GB já que seus áudios são curtos (máx 35s)
+              cpu: "4000m"     # Máximo de cores por Worker
+              # nvidia.com/gpu: "1" # <--- DESCOMENTE AQUI PARA USAR GPU NVIDIA EM MAQUINAS FUTURAS
           volumeMounts:
             - name: uploads-storage
               mountPath: /tmp/uploads
@@ -88,15 +95,20 @@ spec:
               mountPath: /app/data
             - name: relatorios-storage
               mountPath: /app/relatorios
-          # Probe corrigida: usa python3 nativo (sem dependência de pgrep/procps)
-          # Verifica se o ambiente Python está saudável e consegue importar redis
+          # 🚀 NOVO: Verifica se subiu, se carregar rápido já libera! Se demorar, aguarda até 3 mins.
+          startupProbe:
+            exec:
+              command: ["python3", "-c", "import redis, sys; sys.exit(0)"]
+            periodSeconds: 10
+            failureThreshold: 18 # 18 * 10s = 180s pra conseguir carregar o Whisper+Pyannote no frio
+            
+          # Verifica se o ambiente Python continuou saudável após o start
           livenessProbe:
             exec:
               command: ["python3", "-c", "import redis, sys; sys.exit(0)"]
-            initialDelaySeconds: 90   # Whisper Large-v3-Turbo demora até 90s para carregar
             periodSeconds: 60
             timeoutSeconds: 15
-            failureThreshold: 6
+            failureThreshold: 3
       volumes:
         - name: uploads-storage
           persistentVolumeClaim:
@@ -107,3 +119,4 @@ spec:
         - name: relatorios-storage
           persistentVolumeClaim:
             claimName: relatorios-pvc
+

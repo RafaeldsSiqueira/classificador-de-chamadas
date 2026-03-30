@@ -78,114 +78,126 @@ def load_data(csv_path):
 
 def select_audit_samples(df):
     """
-    Seleciona amostras estratégicas para a IA analisar.
-    Não podemos enviar tudo (contexto limitado/custo), então focamos no que importa.
+    Seleciona amostras estratégicas para a IA analisar (Forensic Edge Cases).
+    Focamos em anomalias, falsos positivos e padrões de máquina.
     """
     samples = []
     
-    # 1. ATENDIMENTO HUMANO (Prioridade Máxima: Podem ser falsos positivos ou novas URAs)
-    humanos = df[df['classificacao'].str.contains('HUMANO', case=False, na=False)]
-    for _, row in humanos.head(15).iterrows(): # Limitado a 15 para não estourar prompt
-        samples.append({
-            "tipo": "HUMANO (Auditoria Prioritária)",
-            "transcricao": row['transcricao'],
-            "duracao": row['duracao'],
+    # Função auxiliar para extrair todas as métricas úteis de uma linha
+    def extract_metrics(row, tipo):
+        return {
+            "tipo": tipo,
+            "transcricao": row.get('transcricao', ''),
+            "duracao": row.get('duracao', '?'),
+            "rms": row.get('rms', '?'),
+            "is_beep": row.get('is_beep', '?'),
+            "detalhes": row.get('detalhes', ''),
             "arquivo": row.get('arquivo', 'N/A'),
-            "metodo": row.get('metodo', 'N/A')
-        })
+            "metodo": row.get('metodo', 'N/A'),
+            "padrao_rag": row.get('padrao_rag', 'N/A')
+        }
 
-    # 2. IA / INCERTEZA (Onde o modelo teve dúvida)
+    # 1. HUMANOS LIMÍTROFES (Prioridade 1: Possíveis Falsos Positivos)
+    humanos = df[df['classificacao'].str.contains('HUMANO', case=False, na=False)]
+    for _, row in humanos.head(15).iterrows():
+        try:
+            dur = float(row.get('duracao', 10) or 10)
+            rms = float(row.get('rms', 0.1) or 0.1)
+            # Se um "humano" tem RMS baixo ou duração pífia, é suspeito.
+            if dur < 5.0 or rms < 0.05:
+                samples.append(extract_metrics(row, "HUMANO (Suspeito/Edge Case)"))
+            else:
+                samples.append(extract_metrics(row, "HUMANO (Padrão)"))
+        except:
+            samples.append(extract_metrics(row, "HUMANO (Padrão)"))
+
+    # 2. INCERTEZA IA (A IA nativa teve dúvida)
     incertezas = df[df['classificacao'].str.contains('IA:', case=False, na=False)]
     for _, row in incertezas.head(10).iterrows():
-        samples.append({
-            "tipo": "INCERTEZA IA",
-            "transcricao": row['transcricao'],
-            "detalhes": row['detalhes'],
-            "arquivo": row.get('arquivo', 'N/A'),
-            "metodo": row.get('metodo', 'N/A'),
-            "padrao_rag": row.get('padrao_rag', 'N/A'),
-            "subcategoria": row.get('subcategoria', 'N/A')
-        })
+        samples.append(extract_metrics(row, "INCERTEZA IA"))
 
-    # 3. MÁQUINA (Amostragem para verificar padrão)
-    maquinas = df[df['classificacao'].str.contains('MÁQUINA|MAQUINA', case=False, na=False)]
+    # 3. MÁQUINA / CAIXA POSTAL
+    maquinas = df[df['classificacao'].str.contains('MÁQUINA|MAQUINA|URA', case=False, na=False)]
     for _, row in maquinas.sample(n=min(5, len(maquinas)), random_state=42).iterrows():
-        samples.append({
-            "tipo": "MÁQUINA (Amostra)",
-            "transcricao": row['transcricao'],
-            "arquivo": row.get('arquivo', 'N/A'),
-            "metodo": row.get('metodo', 'N/A'),
-            "padrao_rag": row.get('padrao_rag', 'N/A'),
-            "subcategoria": row.get('subcategoria', 'N/A')
-        })
+        samples.append(extract_metrics(row, "ATENDIMENTO MÁQUINA"))
         
-    # 4. SILÊNCIO/MUDO (Verificar se não há fala perdida)
+    # 4. LIGAÇÃO MUDA / CLIENTE MUDO (Foco nos mais longos)
     mudos = df[df['classificacao'].str.contains('MUDO', case=False, na=False)]
-    # Pega os mudos com maior duração (suspeitos)
-    mudos_longos = mudos.sort_values(by='duracao', ascending=False).head(5)
-    for _, row in mudos_longos.iterrows():
-         samples.append({
-            "tipo": "MUDO LONGO (Suspeito)",
-            "transcricao": row['transcricao'], # Espera-se vazio, mas vai que...
-            "duracao": row['duracao'],
-            "arquivo": row.get('arquivo', 'N/A'),
-            "metodo": row.get('metodo', 'N/A')
-        })
+    if not mudos.empty and 'duracao' in mudos.columns:
+        mudos_copy = mudos.copy()
+        mudos_copy['dur_float'] = pd.to_numeric(mudos_copy['duracao'], errors='coerce').fillna(0)
+        mudos_longos = mudos_copy.sort_values(by='dur_float', ascending=False).head(5)
+        for _, row in mudos_longos.iterrows():
+             samples.append(extract_metrics(row, "LIGAÇÃO/CLIENTE MUDO (Longo)"))
 
     return samples
 
 def generate_executive_report(model, df, samples, output_path):
-    # Estatísticas
+    # Estatísticas Avançadas Pré-calculadas
     total = len(df)
     breakdown = df['classificacao'].value_counts().to_markdown()
     
-    # Formata amostras para o prompt
+    avg_dur_mudos = 0
+    mudos = df[df['classificacao'].str.contains('MUDO', case=False, na=False)]
+    if not mudos.empty and 'duracao' in mudos.columns:
+        mudos_copy = mudos.copy()
+        avg_dur_mudos = pd.to_numeric(mudos_copy['duracao'], errors='coerce').mean()
+    
+    # Formata amostras detalhadas para o prompt
     samples_text = ""
     for s in samples:
-        samples_text += f"- [{s['tipo']}] Arquivo: {s['arquivo']} | Duração: {s.get('duracao', '?')}s\n"
+        samples_text += f"- [{s['tipo']}] Arquivo: {s['arquivo']} | Dur: {s.get('duracao', '?')}s | RMS: {s.get('rms', '?')} | Beep: {s.get('is_beep', '?')}\n"
         samples_text += f"  Transcrição: \"{s.get('transcricao', '')}\"\n"
-        if 'padrao_rag' in s and s['padrao_rag']:
-            samples_text += f"  Padrão RAG: {s['padrao_rag']} (Subcat: {s.get('subcategoria', '')})\n"
-        if 'detalhes' in s:
-            samples_text += f"  Detalhes: {s['detalhes']}\n"
-        if 'metodo' in s and s['metodo']:
+        if s.get('padrao_rag') and s['padrao_rag'] != 'N/A': 
+            samples_text += f"  Padrão RAG: {s['padrao_rag']}\n"
+        if s.get('detalhes'): 
+            samples_text += f"  Forense/Detalhes: {s['detalhes']}\n"
+        if s.get('metodo'): 
             samples_text += f"  Método: {s['metodo']}\n"
         samples_text += "\n"
 
     prompt = f"""
-ATUE COMO UM CONSULTOR EXECUTIVO DE TELEFONIA E DATA SCIENCE.
+ATUE COMO UM ENGENHEIRO ACÚSTICO ESPECIALISTA EM TELECOM E CIENTISTA DE DADOS (NOC).
 
-Você recebeu os dados de uma campanha de classificação de chamadas (Mailing Audit).
-Seu objetivo é gerar um RELATÓRIO EXECUTIVO MD (Markdown) para o gestor da operação.
+Você está analisando o resultado forense de um lote de chamadas do discador do call center (Mailing Audit).
+O sistema de IA pré-classificou os áudios, mas o Gestor de Telecom precisa do seu LAUDO PERICIAL.
 
-ESTATÍSTICAS GERAIS:
-Total de Chamadas: {total}
-Distribuição:
+DADOS MATEMÁTICOS DO MAILING:
+Total de Chamadas Avaliadas: {total}
+Duração média das chamadas Mudas/Falhas: {avg_dur_mudos:.1f}s
+
+DISTRIBUIÇÃO DE CLASSIFICAÇÃO GERADA:
 {breakdown}
 
-AMOSTRAS SELECIONADAS PARA SUA ANÁLISE (AUDITORIA):
+CASOS FORENSES AMOSTRADOS (Auditoria de Casos Limítrofes):
 {samples_text}
 
+=== INSTRUÇÕES OBRIGATÓRIAS ===
+1. Você DEVE obrigatoriamente iniciar sua resposta abrindo um bloco invisível usando a tag `<analise_espectral_interna>`.
+   Nesta tag (Chain of Thought), pense passo-a-passo sobre a saúde do mailing cruzando dados:
+   - "Se temos muitos 'Humanos' com RMS < 0.05 ou curta duração, suspeito de falsos positivos do ASR."
+   - "Se as Ligações Mudas têm média estática (ex: 2.5s), é característico de queda de tronco imediata ou T-Timer agressivo."
+   - "Máquinas e URAs detectadas em massa sugerem base suja ou discador discando para telefones mortos."
+   Feche a tag com `</analise_espectral_interna>`.
+
+2. Logo abaixo, redija o RELATÓRIO TÉCNICO EXECUTIVO direcionado ao Gerente Operacional. Use o seguinte formato exato (aplique emojis e jargões corretos como ASR, VAD, ALOC, TME, AMD, Tronco SIP):
+
+# 🔬 Laudo Forense e Científico de Qualidade do Mailing - {datetime.now().strftime("%d/%m/%Y")}
+
+## 1. Resumo Executivo (C-Level)
+(Síntese cirúrgica da saúde técnica deste Mailing baseando-se nas matemáticas analisadas. Descreva quão poluída a base está.)
+
+## 2. Análise Técnica Forense (Anomalias)
+(Aprofundamento técnico. Aponte se o discador está sendo engolido por Padrões RAG conhecidos. Critique os "Mudos" com base no RMS vs Duração das amostras. Desmascare falsos positivos de humanos que a IA encontrou).
+
+## 3. Sugestões de Melhorias Técnicas e Otimizações de Discagem
+(Obrigatório! Liste ações técnicas imediatas (O QUE FAZER HOJE) com base nas métricas: E.g., Ajustar o T-timer da discadora para diminuir Mudos longos, adicionar novos áudios no RAG baseando-se em vazamentos, fazer higienização intensiva do mailing.)
+
+## 4. Auditoria Obrigatória (CSI Telecom)
+(Escolha EXATAMENTE OS 3 ARQUIVOS VITAIS, listados na amostragem submetida, que o Coordenador da operação PRECISA Pôr os ouvidos hoje para validar ou corrigir configurações da IA. Nomeie o `arquivo.wav` e dê a justificativa forense.)
+
 ---
-
-ESCREVA UM RELATÓRIO COM A SEGUINTE ESTRUTURA (Use emojis profissionais):
-
-# 📊 Relatório Executivo de Classificação - {datetime.now().strftime("%d/%m/%Y")}
-
-## 1. Resumo da Saúde do Mailing
-(Analise a proporção de Clientes Mudos vs Atendimentos Úteis. O mailing está "sujo" (muita caixa postal/mudo) ou "rico" (muitos humanos)? Dê uma nota de 0 a 10 para a qualidade do mailing baseada na eficiência de contato.)
-
-## 2. Análise de Anomalias e Pontos de Atenção
-(Olhando as amostras de HUMANOS e INCERTEZAS: Parece haver algum padrão novo de operadora sendo confundido com humano? As classificações de IA fazem sentido? Existe algum "falso positivo" óbvio nas amostras?)
-
-## 3. Sugestões de Ação Imediata
-(Liste ações práticas. Ex: "Adicionar o arquivo X aos padrões de 'Vivo Informa'", "Verificar troncos devido ao alto índice de mudo", "Mailing com baixa efetividade, sugerir higienização".)
-
-## 4. Auditoria de Amostras Específicas
-(Liste 3 a 5 arquivos específicos das amostras que você recomenda que o humano ouça para confirmar, e diga POR QUE.)
-
----
-Seja direto, profissional e orientado a dados. Não invente dados que não estão aqui.
+Não seja genérico. Prove suas conclusões citando os números contidos na amostra (RMS, durações e transcrições).
 """
 
     print("🧠 Enviando dados para o Gemini (Isso pode levar ~10 segundos)...")
@@ -221,67 +233,56 @@ Seja direto, profissional e orientado a dados. Não invente dados que não estã
 def generate_qa_report(model, df, samples, output_path):
     """Gera um relatório focado em Performance e Qualidade"""
     
-    # Estatísticas
     total = len(df)
     breakdown = df['classificacao'].value_counts().to_markdown()
     
-    # Formata amostras para o prompt
     samples_text = ""
     for s in samples:
-        samples_text += f"- [{s['tipo']}] Arquivo: {s['arquivo']} | Duração: {s.get('duracao', '?')}s\n"
+        samples_text += f"- [{s['tipo']}] Arquivo: {s['arquivo']} | Dur: {s.get('duracao', '?')}s | RMS: {s.get('rms', '?')} | Beep: {s.get('is_beep', '?')}\n"
         samples_text += f"  Transcrição: \"{s.get('transcricao', '')}\"\n"
-        if 'padrao_rag' in s and s['padrao_rag']:
-            samples_text += f"  Padrão RAG: {s['padrao_rag']} (Subcat: {s.get('subcategoria', '')})\n"
-        if 'detalhes' in s:
-            samples_text += f"  Detalhes: {s['detalhes']}\n"
-        if 'metodo' in s and s['metodo']:
+        if s.get('padrao_rag') and s['padrao_rag'] != 'N/A': 
+            samples_text += f"  Padrão RAG: {s['padrao_rag']}\n"
+        if s.get('detalhes'): 
+            samples_text += f"  Forense/Detalhes: {s['detalhes']}\n"
+        if s.get('metodo'): 
             samples_text += f"  Método: {s['metodo']}\n"
         samples_text += "\n"
 
     prompt = f"""
 ATUE COMO UM ANALISTA SÊNIOR DE QUALIDADE E PERFORMANCE EM TELECOM.
 
-Você recebeu os dados de uma campanha de classificação de chamadas.
-Seu objetivo é gerar um RELATÓRIO DE QUALIDADE E PERFORMANCE (QA REPORT) focado em eficiência operacional.
+Você recebeu os dados (Mailing) de uma campanha de classificação de chamadas.
+Seu objetivo é gerar um RELATÓRIO DE QUALIDADE E PERFORMANCE (QA REPORT) focado em eficiência e melhorias sistêmicas.
 
 ESTATÍSTICAS GERAIS:
 Total de Chamadas: {total}
 Distribuição:
 {breakdown}
 
-AMOSTRAS GUIDAS (AUDITORIA):
+AMOSTRAS GUIDAS (AUDITORIA FORENSE):
 {samples_text}
 
----
+=== INSTRUÇÕES ===
+1. Inicie obrigatoriamente abrindo a tag invisível `<analise_qa_interna>`. Dentro dela, debata passo-a-passo sobre perdas operacionais, analise o mailing sujo versus falhas técnicas (tronco mudado rápido vs secretária eletrônica). E então feche com `</analise_qa_interna>`.
 
-ESCREVA UM RELATÓRIO TÉCNICO E DIRETO COM A SEGUINTE ESTRUTURA:
+2. Logo abaixo, escreva o relatório em Markdown usando EMOJIS e TABELAS, focando em MEDIDAS DE ENGENHARIA E NEGÓCIO:
 
-# 🏆 Relatório de Qualidade e Performance - {datetime.now().strftime("%d/%m/%Y")}
+# 🏆 Relatório Técnico de Qualidade e Performance - {datetime.now().strftime("%d/%m/%Y")}
 
 ## 1. Executive KPI Summary 📉
-(Crie uma tabela Markdown com:)
-| KPI | Valor | Status |
-|---|---|---|
-| Taxa de Aproveitamento (Humanos/Úteis) | % | (Bom/Médio/Ruim) |
-| Taxa de Desperdício (Mudos/Máquinas) | % | (Crítico/Aceitável) |
-| Score de Qualidade do Mailing (0-10) | Nota | - |
+(Crie uma tabela Markdown estimando os KPIs de negócio: Taxa de Aproveitamento Líquido (Humanos), Taxa de Desperdício (Mudos+Máquina). Atribua um Score Final de Qualidade do Banco Discado de 0 a 100.)
 
-## 2. Análise de Desperdício Operacional 🗑️
-(Quantifique o impacto de chamadas MUDAS e MÁQUINAS. Analise se o problema é técnico [falha de tronco] ou de negócio [mailing ruim]. Use dados para justificar.)
+## 2. Diagnóstico do Desperdício Operacional 🗑️
+(Analise severamente as chamadas de MÁQUINA e LIGAÇÃO MUDA com base nas durações das amostras. Mostre matematicamente se é culpa de configuração técnica (tronco mudo e T-Timer incorreto) ou puramente estratégia de Mailing exausto e sujo de caixas postais.)
 
-## 3. Auditoria de Precisão (Falsos Positivos) 🎯
-(Foque exaustivamente nas amostras marcadas como HUMANO mas que parecem MÁQUINA. Isso destrói a eficiência do discador. Se houver alguma suspeita, aponte o dedo.)
+## 3. Sugestões de Correção Técnica (Plano de Ação de Engenharia) 📋
+(Apresente 3 SUGESTÕES DE MELHORIAS TÉCNICAS que já existem como solução mas exigem atuação. Por exemplo: "Adicionar o arquivo Y na base RAG para ensinar a IA", "Parametrizar a queda do Discador para antes de X segundos caso RMS<0.05", "Higienizar prefixos do mailing via AMD nativo".)
 
-## 4. Plano de Ação de Qualidade 📋
-(Sugestões práticas para o time de Dados/Telecom:)
-*   [Ação 1] ...
-*   [Ação 2] ...
-
-## 5. Auditoria de Amostras Específicas 🎧
-(Liste os 3-5 arquivos das amostras que VOCÊ recomenda que o Analista de Qualidade ouça imediatamente para validar falhas sistêmicas. Justifique cada escolha com foco em impacto no negócio.)
+## 4. Auditoria de Precisão (Falsos Positivos do Motor) 🎯
+(Sua missão é apontar o dedo na ferida do classificador: Liste 2 a 3 amostras catalogadas como HUMANO mas que, pelo texto gerado (hallucinations curtas) ou pelo RMS ultra baixo, claramente são máquinas ou silêncio que enganaram a esteira VAD. Dê nomes aos arquivos .wav.)
 
 ---
-Tom de voz: Analítico, Crítico, Orientado a Resultados. Use tabelas onde possível.
+Tom de voz: Analítico, Implacável, Matemático e Corretivo. Crie tabelas e bullet points sempre que puder para facilitar a leitura.
 """
 
     print("🧠 Enviando dados para o Gemini (Relatório QA)...")
@@ -350,3 +351,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
