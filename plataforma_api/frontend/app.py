@@ -49,82 +49,117 @@ def api_headers():
         h["X-API-Key"] = API_SECRET_KEY
     return h
 
-# --- THEME & CSS (TotalIP Professional Dark) ---
+# --- THEME & CSS (Cyber-Forensics Premium) ---
 st.markdown("""
 <style>
-    /* Main Background */
+    @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&family=JetBrains+Mono:wght@400;700&display=swap');
+
+    /* Main Background & Fonts */
     .stApp {
-        background-color: #0E0B16; /* Deep Dark Purple/Black */
-        color: #E0E0E0;
+        background-color: #050505; /* Blacker background */
+        color: #B0B0B0;
+        font-family: 'Outfit', sans-serif;
     }
     
-    /* Sidebar */
-    .stSidebar {
-        background-color: #1A1625;
-        border-right: 1px solid #2D2638;
+    /* Monospace for technical data */
+    code, pre, .stMarkdown code {
+        font-family: 'JetBrains Mono', monospace !important;
+    }
+
+    /* Sidebar - Command Station Style */
+    section[data-testid="stSidebar"] {
+        background: linear-gradient(180deg, #0A0A0A 0%, #110B1F 100%);
+        border-right: 1px solid rgba(112, 0, 255, 0.2);
     }
     
-    /* Cards & Containers */
+    /* Modern Glassmorphism Cards */
     .metric-card {
-        background-color: #1F1B2C;
-        border: 1px solid #362F4B;
+        background: rgba(18, 18, 25, 0.8);
+        backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.05);
+        border-right: 2px solid rgba(112, 0, 255, 0.3);
+        border-bottom: 2px solid rgba(112, 0, 255, 0.3);
         border-radius: 12px;
-        padding: 20px;
-        box-shadow: 0 4px 20px rgba(0,0,0,0.2);
+        padding: 24px;
+        transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    }
+    .metric-card:hover {
+        transform: translateY(-5px) scale(1.02);
+        background: rgba(25, 25, 35, 0.9);
+        border-color: rgba(112, 0, 255, 0.6);
+        box-shadow: 0 10px 30px rgba(0,0,0,0.5), 0 0 15px rgba(112,0,255,0.2);
     }
     
-    /* Buttons */
+    /* Buttons - Cyberpunk Accent */
     .stButton>button {
         width: 100%;
-        border-radius: 8px;
-        height: 3em;
-        background: linear-gradient(90deg, #4B0082 0%, #663399 100%);
-        color: white;
-        border: none;
-        font-weight: 600;
+        border-radius: 6px;
+        height: 3.2em;
+        background: transparent;
+        color: #7000FF;
+        border: 1px solid #7000FF;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 2px;
         transition: all 0.3s ease;
+        font-family: 'Outfit', sans-serif;
     }
     .stButton>button:hover {
-        background: linear-gradient(90deg, #5D00A3 0%, #7B3FBB 100%);
-        box-shadow: 0 0 15px rgba(102, 51, 153, 0.4);
-        transform: translateY(-2px);
-    }
-    
-    /* Typography */
-    h1, h2, h3 {
-        color: #9370DB !important; /* Medium Purple */
-        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-    }
-    
-    /* Global text color tweaks for main area */
-    .stMarkdown p {
-        color: #E0E0E0 !important; 
-    }
-    
-    /* Inputs */
-    .stTextInput>div>div>input {
-        background-color: #1F1B2C;
+        background: #7000FF;
         color: white;
-        border: 1px solid #362F4B;
-        border-radius: 8px;
+        box-shadow: 0 0 20px rgba(112, 0, 255, 0.6);
+        border-color: #7000FF;
     }
     
-    /* Custom Metrics */
-    div[data-testid="stMetricValue"] {
-        color: #FAFAFA;
+    /* Primary buttons */
+    .stButton>button[kind="primary"] {
+        background: #7000FF;
+        color: white;
+        border: none;
     }
-    div[data-testid="stMetricLabel"] {
-        color: #A0A0A0;
+    .stButton>button[kind="primary"]:hover {
+        background: #8A2BE2;
+        box-shadow: 0 0 25px rgba(138, 43, 226, 0.8);
+    }
+
+    /* Headings */
+    h1, h2, h3 {
+        color: #FFFFFF !important;
+        font-family: 'Outfit', sans-serif;
+        font-weight: 800 !important;
+        letter-spacing: -1px;
     }
     
-    /* Prevent Label Truncation */
-    .stSelectbox label p {
-        white-space: normal !important;
-        overflow: visible !important;
-        text-overflow: clip !important;
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar {
+        width: 8px;
     }
-    div[data-testid="stSelectbox"] > label > div > p {
-        font-size: 15px !important;
+    ::-webkit-scrollbar-track {
+        background: #111;
+    }
+    ::-webkit-scrollbar-thumb {
+        background: #7000FF;
+        border-radius: 10px;
+    }
+
+    /* Selection Color */
+    ::selection {
+        background: rgba(112, 0, 255, 0.4);
+        color: white;
+    }
+
+    /* Inputs Modernization */
+    div[data-baseweb="input"] {
+        background-color: #0A0A0A !important;
+        border-radius: 8px !important;
+        border: 1px solid #333 !important;
+    }
+    
+    /* Expander Style */
+    .streamlit-expanderHeader {
+        background-color: transparent !important;
+        color: #7000FF !important;
+        font-weight: 600 !important;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -133,8 +168,8 @@ st.markdown("""
 st.sidebar.markdown(
     """
     <div style='text-align: center; padding-bottom: 20px;'>
-        <h1 style='color: #9370DB; margin-bottom: 0;'>🟣 CCT</h1>
-        <h3 style='color: #FFFFFF; margin-top: 5px; font-weight: 300;'>Classificação</h3>
+        <h1 style='color: #FFFFFF; font-family: "Outfit", sans-serif; font-weight: 800; margin-bottom: 0;'>CCT AI</h1>
+        <p style='color: #7000FF; font-family: "JetBrains Mono", monospace; font-size: 11px; margin-top: 5px; text-transform: uppercase; letter-spacing: 2px;'>Forensic Classification</p>
     </div>
     """, 
     unsafe_allow_html=True
@@ -197,30 +232,30 @@ def show_dashboard():
     col1, col2, col3, col4 = st.columns(4)
     with col1:
         st.markdown(f"""
-        <div style="background-color:#1E1E1E; padding:15px; border-radius:10px; border-left: 5px solid #00C851;">
-            <p style="margin:0; font-size:14px; color:#A0A0A0;">Total Processado</p>
-            <h2 style="margin:0; color:#FAFAFA;">{total}</h2>
+        <div class="metric-card">
+            <p style="margin:0; font-family:'JetBrains Mono'; font-size:11px; color:#7000FF; text-transform:uppercase;">Network Total</p>
+            <h1 style="margin:0; font-size:42px;">{total}</h1>
         </div>
         """, unsafe_allow_html=True)
     with col2:
         st.markdown(f"""
-        <div style="background-color:#1E1E1E; padding:15px; border-radius:10px; border-left: 5px solid #007E33;">
-            <p style="margin:0; font-size:14px; color:#A0A0A0;">Humano (Efetividade)</p>
-            <h2 style="margin:0; color:#FAFAFA;">{pct_humano:.1f}%</h2>
+        <div class="metric-card" style="border-bottom-color: #00FF41;">
+            <p style="margin:0; font-family:'JetBrains Mono'; font-size:11px; color:#00FF41; text-transform:uppercase;">Human Efficacy</p>
+            <h1 style="margin:0; font-size:42px;">{pct_humano:.1f}%</h1>
         </div>
         """, unsafe_allow_html=True)
     with col3:
         st.markdown(f"""
-        <div style="background-color:#1E1E1E; padding:15px; border-radius:10px; border-left: 5px solid #FF4444;">
-            <p style="margin:0; font-size:14px; color:#A0A0A0;">Improdutivas (Máq/Mudo)</p>
-            <h2 style="margin:0; color:#FAFAFA;">{pct_maquina:.1f}%</h2>
+        <div class="metric-card" style="border-bottom-color: #FF3131;">
+            <p style="margin:0; font-family:'JetBrains Mono'; font-size:11px; color:#FF3131; text-transform:uppercase;">Improductive</p>
+            <h1 style="margin:0; font-size:42px;">{pct_maquina:.1f}%</h1>
         </div>
         """, unsafe_allow_html=True)
     with col4:
         st.markdown(f"""
-        <div style="background-color:#1E1E1E; padding:15px; border-radius:10px; border-left: 5px solid #9370DB;">
-            <p style="margin:0; font-size:14px; color:#A0A0A0;">Padrões RAG Utilizados</p>
-            <h2 style="margin:0; color:#FAFAFA;">{total_padroes_usados}</h2>
+        <div class="metric-card" style="border-bottom-color: #FFFFFF;">
+            <p style="margin:0; font-family:'JetBrains Mono'; font-size:11px; color:#B0B0B0; text-transform:uppercase;">Knowledge Base</p>
+            <h1 style="margin:0; font-size:42px;">{total_padroes_usados}</h1>
         </div>
         """, unsafe_allow_html=True)
     
@@ -350,82 +385,99 @@ def show_upload():
         
         if st.button("Iniciar Processamento", type="primary"):
             if uploaded_files:
-                sucesso = 0
-                erros = 0
-                
+                total = len(uploaded_files)
+
+                # ── FASE 1: Upload rápido de TODOS os arquivos ────────────────
+                st.markdown(f"**📤 Fase 1: Enfileirando {total} arquivo(s)...**")
+                progress_upload = st.progress(0)
+                upload_status = st.empty()
+
+                jobs = []  # [{'job_id': str, 'filename': str, 'status': str}]
+                erros_upload = 0
+
                 for i, f in enumerate(uploaded_files):
-                    st.write("---")
-                    st.caption(f"**Arquivo {i+1} de {len(uploaded_files)}:** `{f.name}` ({f.size/1024:.1f} KB)")
-                    
-                    with st.expander("Ouvir Áudio", expanded=False):
-                        st.audio(f, format="audio/wav")
-                        
-                    progress_text = st.empty()
-                    progress_bar = st.progress(0)
-                    
+                    upload_status.caption(f"Enviando {i+1}/{total}: `{f.name}`")
                     try:
-                        progress_text.text("Enviando para o Classificador...")
-                        progress_bar.progress(10)
-                        
-                        # Envia o arquivo para a API
-                        files = {"file": (f.name, f.getvalue(), f.type or "audio/wav")}
+                        files_payload = {"file": (f.name, f.getvalue(), f.type or "audio/wav")}
                         data = {"batch_name": batch_name}
-                        response = requests.post(f"{API_URL}/v1/classify", files=files, data=data, headers=api_headers(), timeout=30)
-                        
-                        if response.status_code in (200, 202):
-                            job_data = response.json()
-                            job_id = job_data.get("job_id")
-                            
-                            progress_text.text("Na fila de processamento...")
-                            progress_bar.progress(30)
-                            
-                            # Faz polling para chegar até 100% acompanhando o job real
-                            max_retries = 120 # 2 minutos máx
-                            for retry in range(max_retries):
-                                time.sleep(1)
-                                try:
-                                    status_res = requests.get(f"{API_URL}/v1/jobs/{job_id}", headers=api_headers(), timeout=5)
-                                    if status_res.status_code == 200:
-                                        status_data = status_res.json()
-                                        state = status_data.get("status")
-                                        
-                                        if state == "completed":
-                                            progress_bar.progress(100)
-                                            progress_text.success(f"Finalizado: {status_data.get('message', 'Classificação salva com sucesso!')}")
-                                            update_job_list(job_id, f.name, "Concluído", batch_name)
-                                            sucesso += 1
-                                            break
-                                        elif state == "failed":
-                                            progress_bar.progress(100)
-                                            progress_text.error(f"Falha: {status_data.get('error', 'Erro desconhecido')}")
-                                            update_job_list(job_id, f.name, "Falha", batch_name)
-                                            erros += 1
-                                            break
-                                        elif state == "processing":
-                                            progress_text.text("Analisando Voz e IA...")
-                                            update_job_list(job_id, f.name, "Processando", batch_name)
-                                            # Spoofs progress from 40 to 90
-                                            current_p = 40 + min(50, retry * 2)
-                                            progress_bar.progress(current_p)
-                                except Exception as poll_e:
-                                    continue # Ignora erro de rede temporario no polling
-                            else:
-                                progress_text.warning("Demorando mais que o esperado, verifique o Dashboard mais tarde.")
-                                erros += 1
+                        resp = requests.post(
+                            f"{API_URL}/v1/classify",
+                            files=files_payload, data=data,
+                            headers=api_headers(), timeout=30
+                        )
+                        if resp.status_code in (200, 202):
+                            job_id = resp.json().get("job_id")
+                            jobs.append({"job_id": job_id, "filename": f.name, "status": "pending"})
+                            update_job_list(job_id, f.name, "Na Fila", batch_name)
                         else:
-                            progress_text.error(f"Erro ao enviar: {response.text}")
-                            erros += 1
-                            
+                            erros_upload += 1
+                            st.error(f"❌ Erro ao enviar `{f.name}`: {resp.text}")
                     except Exception as e:
-                        erros += 1
-                        progress_text.error(f"Falha de conexão com a API: {str(e)}")
-                        
-                st.write("---")
-                if erros == 0:
-                    st.success(f"✅ Todos os {sucesso} arquivos foram classificados com sucesso!")
+                        erros_upload += 1
+                        st.error(f"❌ Falha ao enviar `{f.name}`: {str(e)}")
+                    progress_upload.progress((i + 1) / total)
+
+                upload_status.empty()
+                enviados = len(jobs)
+                if erros_upload:
+                    st.warning(f"⚠️ {enviados} enfileirados, {erros_upload} falharam no upload.")
                 else:
-                    st.warning(f"⚠️ {sucesso} arquivos processados, {erros} apresentaram avisos/falhas.")
-                    
+                    st.success(f"✅ Todos os {enviados} arquivos enfileirados com sucesso!")
+
+                # ── FASE 2: Polling simultâneo de todos os jobs ───────────────
+                if jobs:
+                    st.markdown(f"**⏳ Fase 2: Aguardando processamento de {enviados} arquivo(s)...**")
+                    progress_total = st.progress(0)
+                    status_text = st.empty()
+
+                    max_wait = 120  # 10 minutos máximo total (120 × 5s)
+                    for tick in range(max_wait):
+                        time.sleep(5)
+
+                        pending = [j for j in jobs if j["status"] in ("pending", "processing")]
+                        if not pending:
+                            break
+
+                        for job in pending:
+                            try:
+                                res = requests.get(
+                                    f"{API_URL}/v1/jobs/{job['job_id']}",
+                                    headers=api_headers(), timeout=5
+                                )
+                                if res.status_code == 200:
+                                    state = res.json().get("status")
+                                    if state == "completed":
+                                        job["status"] = "completed"
+                                        update_job_list(job["job_id"], job["filename"], "Concluído", batch_name)
+                                    elif state == "failed":
+                                        job["status"] = "failed"
+                                        update_job_list(job["job_id"], job["filename"], "Falha", batch_name)
+                                    elif state == "processing":
+                                        job["status"] = "processing"
+                                        update_job_list(job["job_id"], job["filename"], "Processando", batch_name)
+                            except Exception:
+                                pass
+
+                        concluidos = sum(1 for j in jobs if j["status"] == "completed")
+                        falhas     = sum(1 for j in jobs if j["status"] == "failed")
+                        done       = concluidos + falhas
+
+                        progress_total.progress(done / enviados)
+                        icon_map = {"completed": "✅", "failed": "❌", "processing": "🔄", "pending": "⏳"}
+                        linhas = " | ".join(f"{icon_map.get(j['status'], '⏳')} {j['filename'][:30]}" for j in jobs)
+                        status_text.text(f"✅ {concluidos}  ❌ {falhas}  ⏳ {enviados - done} processando\n{linhas}")
+
+                    # Resultado final
+                    concluidos = sum(1 for j in jobs if j["status"] == "completed")
+                    falhas     = sum(1 for j in jobs if j["status"] == "failed")
+                    pendentes  = enviados - concluidos - falhas
+                    st.write("---")
+                    if falhas == 0 and pendentes == 0:
+                        st.success(f"🎉 Todos os {concluidos} arquivos classificados com sucesso!")
+                    elif concluidos > 0:
+                        st.warning(f"⚠️ {concluidos} concluídos, {falhas} falhas, {pendentes} ainda processando.")
+                    else:
+                        st.error("⏱️ Timeout: arquivos ainda processando. Acompanhe pelo Dashboard.")
             else:
                 st.warning("Por favor, selecione pelo menos um arquivo de áudio primeiro.")
 
@@ -652,9 +704,9 @@ def show_audit():
 
         def mini_card(label, value):
             return (
-                f"<div style='background:#1F1B2C; border:1px solid #362F4B; border-radius:8px; padding:10px 10px; height:100%;'>"
-                f"<p style='color:#A0A0A0; font-size:11px; margin:0 0 4px 0;'>{label}</p>"
-                f"<p style='color:#FAFAFA; font-size:12px; font-weight:600; margin:0; line-height:1.5; word-break:break-all;'>{value}</p>"
+                f"<div style='background:rgba(20, 20, 30, 0.4); border:1px solid rgba(112,0,255,0.1); border-left:3px solid #7000FF; border-radius:4px; padding:10px; height:100%;'>"
+                f"<p style='color:#7000FF; font-family:\"JetBrains Mono\"; font-size:10px; text-transform:uppercase; margin:0 0 4px 0;'>{label}</p>"
+                f"<p style='color:#FFFFFF; font-size:14px; font-weight:600; margin:0; line-height:1.2; word-break:break-all;'>{value}</p>"
                 f"</div>"
             )
 
@@ -715,7 +767,7 @@ def show_audit():
             transcript_html = "<span style='color: #888;'>Nenhum diálogo detectado ou áudio muito curto.</span>"
             
         transcript_box = f"""
-        <div style="background-color: #1F1B2C; padding: 15px; border-radius: 8px; border: 1px solid #362F4B; max-height: 300px; overflow-y: auto;">
+        <div style="background-color: #050505; padding: 20px; border-radius: 8px; border: 1px solid rgba(112,0,255,0.1); border-right: 3px solid #7000FF; max-height: 400px; overflow-y: auto; font-family: 'Outfit', sans-serif;">
             {transcript_html}
         </div>
         """

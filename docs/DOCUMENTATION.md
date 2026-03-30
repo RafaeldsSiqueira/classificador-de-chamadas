@@ -338,6 +338,34 @@ arquivo,classificacao,metodo,origem_conhecida,padrao_rag,confianca_rag
 
 ---
 
+## 🎨 Customização de Prompts (IA)
+
+Para ajustar o comportamento da Inteligência Artificial (tons de voz, critérios de decisão ou layout de relatórios), você deve editar diretamente o texto dentro dos arquivos Python (blocos entre aspas triplas `"""`).
+
+### 1. Classificação de Chamadas (O Veredito)
+Controla como o sistema decide se uma chamada é Humano, Máquina ou Mensagem de Voz.
+*   📄 **Arquivo:** `src/classifier_llm.py`
+*   📍 **Local:** Procure pela variável `prompt` por volta da **linha 144**.
+*   **Dica:** Aqui você pode adicionar novos exemplos de frases ou mudar a "persona" da IA para ser mais ou menos tolerante a ruídos.
+
+### 2. Relatórios Gerenciais (Executivo e QA)
+Controla o estilo, os KPIs e os alertas gerados nos arquivos Markdown após um lote.
+*   📄 **Arquivo:** `scripts/ai_reviewer.py`
+*   📍 **Local (Relatório Executivo):** Linha **155**.
+*   📍 **Local (Relatório de Qualidade/QA):** Linha **241**.
+*   **Dica:** Você pode mudar a estrutura das tabelas ou pedir para a IA focar em "churn" ou "custo operacional".
+
+### 3. Tira-Teima Forense (Veto de Robô)
+Controla a decisão final em casos de conflito entre a física do áudio e a transcrição.
+*   📄 **Arquivo:** `src/forensic_analyzer.py`
+*   📍 **Local:** Linha **250**.
+*   **Dica:** Use este prompt para treinar a IA a identificar padrões específicos de "colisão de robôs" ou comportamentos de rede.
+
+> [!IMPORTANT]
+> **Cuidado com o JSON:** Ao editar os prompts, certifique-se de manter a instrução que pede a resposta em formato JSON válido. Se a IA responder com texto livre, o sistema poderá falhar ao processar o resultado.
+
+---
+
 ## 🛠️ Instalação
 
 ### Requisitos:

@@ -139,7 +139,8 @@ INSTRUÇÕES:
 - Analise o contexto completo (texto + metadados de áudio + forense se houver)
 - Se houver beep + texto sobre recado/caixa postal -> ATENDIMENTO_MAQUINA
 - Se texto longo com saudação natural -> HUMANO
-- Se Score Forense indicar ROBÔ (>0.4) considere fortemente ATENDIMENTO_MAQUINA
+- REGRA DE OURO: Se o áudio tiver mais de 15 segundos MAS a transcrição contiver apenas 1 ou 2 palavras soltas (ex: "números", "alô"), CLASSIFIQUE RIGOROSAMENTE COMO ATENDIMENTO_MAQUINA. Humanos reais não retém a linha por 20s em silêncio absoluto para dizer uma única palavra.
+- Se Score Forense indicar ROBÔ (>0.3) considere ATENDIMENTO_MAQUINA independente do que estiver escrito. A Análise Forense (Física do Espectro) SOBREPÕE a transcrição de texto.
 - Se Score Forense indicar HUMANO (<-0.2) considere fortemente HUMANO
 - Use a duração e RMS para validar a classificação
 
@@ -267,8 +268,13 @@ Responda APENAS em JSON válido:
                              print(f"   🚫 RAG HIT cancelado pelo Forense.")
                              result["classificacao"] = "INCERTO (RAG VETADO)"
                     
-                    elif score >= 0.4:
+                    elif score >= 0.3:
                          result["detalhes"] += " [Confirmado Robô pelo Forense]"
+                         # Se o sistema achou que era "MUDO", mas a física detectou música/ruído sintético
+                         if "MUDO" in result.get("classificacao", "").upper() or result.get("classificacao") == "FALHA DE SINAL / REJEIÇÃO":
+                             print(f"   ⚠️ CORREÇÃO FORENSE: '{result.get('classificacao')}' alterado para MÁQUINA por evidência física (Score: {score:.2f}).")
+                             result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
+                             result["detalhes"] += " [Correção: Mudo Longo retificado por Física Espectral]"
 
                 except Exception as e:
                     print(f"   ⚠️ Erro na análise forense: {e}")
@@ -343,6 +349,15 @@ Responda APENAS em JSON válido:
              print(f"   ⚠️ CORREÇÃO: Padrão URA 'Disser seu nome' detectado. Forçando MÁQUINA.")
              result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
              result["detalhes"] += " [Auto-Correction: URA 'Disser seu nome' conhecida]"
+             return self.normalize_result(result)
+
+        # Regra de Segurança para Áudios Longos com Textos Minúsculos ou Vazios (URA Silenciosa)
+        # Exemplo resolvido: 25s de áudio onde a transcrição foi apenas "números" (OWhisper alucinou ou perdeu o áudio real)
+        texto_limpo = result.get('transcricao', '').strip()
+        if duration >= 15.0 and len(texto_limpo.split()) <= 2 and not forensic_veto:
+             print(f"   ⚠️ CORREÇÃO TEMPORAL: Áudio longo ({duration:.1f}s) com apenas {len(texto_limpo.split())} palavra(s). Forçando MÁQUINA.")
+             result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
+             result["detalhes"] += " [Auto-Correction: URA Silenciosa / Retenção Longa ignorada por falha de voz]"
              return self.normalize_result(result)
 
         # Regra solicitada: "beleza" -> MÁQUINA

@@ -391,7 +391,7 @@ class CallClassifier:
             
         return False, 0.0
 
-    def transcribe(self, file_path, use_vad=True):
+    def transcribe(self, file_path, use_vad=True, is_rescue=False):
         # Tenta importar webrtcvad-wheels (binários pré-compilados) ou webrtcvad padrão
         # Se falhar, segue sem VAD (apenas Whisper)
         vad_available = False
@@ -460,8 +460,19 @@ class CallClassifier:
         # Verifica se o texto gerado é uma alucinação conhecida
         if self.is_hallucination(text):
             print(f"   ⚠️  Alucinação detectada e filtrada: '{text}'")
-            return ""
+            text = ""
             
+        # NOVA LÓGICA DE RESGATE VAD
+        if use_vad and not text and not is_rescue:
+            try:
+                import librosa
+                dur = librosa.get_duration(path=file_path)
+                if dur >= 5.0:
+                    print("   ⚠️  VAD filtrou tudo. Tentando resgate sem VAD...")
+                    return self.transcribe(file_path, use_vad=False, is_rescue=True)
+            except Exception as e:
+                print(f"   ⚠️  Erro ao ler tamanho para resgate VAD: {e}")
+                
         return text
 
     def classify(self, file_path):
@@ -1065,6 +1076,15 @@ class CallClassifier:
         
         # 🔒 PRESERVA metadados se veio do RAG
         is_from_rag = result.get("metodo") == "RAG"
+        
+        # 🔒 PRESERVA metadados se veio da IA ou Veto Forense
+        is_from_ia = ("INTELIGÊNCIA" in str(result.get("metodo", "")).upper() or 
+                     str(result.get("classificacao", "")).startswith("IA:") or 
+                     "VETO" in str(result.get("detalhes", "")).upper() or
+                     "RESGATE LOW RMS" in str(result.get("metodo", "")).upper())
+        
+        if is_from_ia:
+            return result
         # Detectar tipo de beep (toque vs caixa‑postal)
         if result.get("is_beep"):
             # Duração > 2 s indica beep de caixa‑postal, caso contrário toque

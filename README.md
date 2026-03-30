@@ -196,6 +196,23 @@ Ideal para desenvolvedores que querem rodar scripts diretamente no terminal Pyth
 
 ---
 
+## 🖥️ Dimensionamento e Escalabilidade (Hardware)
+
+Para que o sistema opere com estabilidade, é vital respeitar a **Regra de Memória do Whisper Large**:
+
+| Perfil | RAM Mínima | Workers (Max) | Sugestão de Uso |
+|--------|------------|---------------|-----------------|
+| **Light** | 8 GB | 1 | Uso pontual, API + 1 Worker |
+| **Standard** | 16-18 GB | **2 (Recomendado)** | Produção estável com Minikube |
+| **High** | 32 GB | 4+ | Grandes volumes / Campanhas massivas |
+
+> [!CAUTION]
+> **RISCO DE OOM (Out Of Memory):** Cada Worker pode chegar a usar **6.5 GB**. Se você colocar `maxReplicas: 4` em uma máquina de 16 GB, o Kubernetes terá que "derrubar" processos para o sistema não travar. Sempre deixe pelo menos **4 GB livres** para o Sistema Operacional e Redis.
+
+---
+
+---
+
 ## 🛠️ Guia de Migração para Novo Servidor
 Se você estiver mudando de máquina, use nosso script de empacotamento que limpa o lixo e leva apenas o essencial:
 ```bash
@@ -312,6 +329,12 @@ python tests/test_30_com_metadata.py
 # - padrao_rag: Qual padrão específico?
 # - confianca_rag: Score de similaridade
 ```
+
+---
+
+### 5. Customização de Prompts (IA)
+Para mudar as instruções enviadas ao Gemini/Groq, consulte a nossa nova seção:
+👉 **[Guia de Alteração de Prompts](docs/DOCUMENTATION.md#🎨-customização-de-prompts-ia)**
 
 ---
 
@@ -486,6 +509,56 @@ Contribuições são bem-vindas! Por favor:
 
 ### v1.0 (15/12/2024)
 - Lançamento inicial
+
+---
+
+## 🧼 Higienização e Manutenção (Cleanup)
+
+Para manter o sistema rápido e o disco da VM saudável, siga estas rotinas:
+
+### 1. Limpeza de Espaço em Disco (Gravações Antigas)
+As gravações enviadas para análise ficam em um volume persistente. Para apagar áudios com mais de **15 dias** e liberar espaço:
+```bash
+# Execute na máquina onde o Minikube está rodando
+minikube ssh "find /tmp/hostpath-provisioner/classificador/uploads-pvc -type f -mtime +15 -name '*.WAV' -delete"
+```
+
+### 2. Manutenção do RAG (Cura da Inteligência)
+Se o sistema começar a errar padrões conhecidos, use o Workflow de Manutenção:
+1.  **Auditoria**: `python3 scripts/auditoria_rag.py` (Gera relatório de suspeitos).
+2.  **Limpeza**: `python3 scripts/mass_cleanup.py` (Move "humanos" para quarentena).
+3.  **Reconstrução**: `python3 scripts/reconstruir_rag.py` (Atualiza a memória do sistema).
+
+---
+
+## 🛡️ Cyber-Forensics & Precisão (v4.1.2)
+
+O sistema agora conta com proteção especial para **Robôs Curtos (5s - 10s)**:
+- **Threshold Forense**: Ajustado para **5.0s**. Qualquer áudio acima disso dispara a análise espectral completa.
+- **Proteção de Silêncio**: Chamadas identificadas como "Ligação Muda" (RMS < 0.002) ignoram o veto forense para evitar falsos positivos de Máquina.
+- **LLM Suspicious Mode**: A IA foi treinada para ser agressiva com áudios de até **12s** que não tenham interação humana clara.
+- **Peso de Monólogo**: Chamadas com apenas 1 falante em menos de 8s são penalizados no Score Forense.
+
+---
+
+## 📂 Localização e Acesso aos Dados (VM)
+
+Como o sistema roda em Kubernetes (Minikube), os arquivos físicos ficam armazenados em volumes persistentes dentro da VM:
+
+| Tipo de Dado | Caminho no Container | Caminho na VM (Acesso via SSH) |
+| :--- | :--- | :--- |
+| 🎙️ **Gravações (WAV)** | `/tmp/uploads` | `/tmp/hostpath-provisioner/classificador/uploads-pvc` |
+| 📊 **Relatórios (CSV/XLSX)** | `/app/relatorios` | `/tmp/hostpath-provisioner/classificador/relatorios-pvc` |
+| 🧠 **Dados RAG (JSON)** | `/app/data` | `/tmp/hostpath-provisioner/classificador/rag-data-pvc` |
+
+### Comandos de Acesso:
+
+*   **Verificar Gravações:**  
+    `minikube ssh "ls -lh /tmp/hostpath-provisioner/classificador/uploads-pvc"`
+*   **Verificar Relatórios Gerados:**  
+    `minikube ssh "ls -lh /tmp/hostpath-provisioner/classificador/relatorios-pvc"`
+*   **Baixar um Relatório para sua máquina local:**  
+    `minikube cp minikube:/tmp/hostpath-provisioner/classificador/relatorios-pvc/NOME_DO_ARQUIVO.csv ./`
 
 ---
 

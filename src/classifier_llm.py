@@ -167,7 +167,7 @@ CATEGORIAS DISPONÍVEIS:
 INSTRUÇÕES FUNDAMENTAIS DE DECISÃO:
 - O Score Forense (Física do Áudio) é mais importante que o sentido do Texto!
 - Se Score Forense indicar ROBÔ (>0.3), classifique como ATENDIMENTO_MAQUINA, mesmo que o texto pareça pessoa real.
-- CUIDADO COM ÁUDIOS CURTOS (< 5s): Frases complexas, cortadas ou bem articuladas (ex: "se você está aqui, senhor", "um momento por favor") ditas em menos de 5 segundos SÃO típicos recortes de URA/TTS. Humanos raramente falam dessa forma logo no primeiro segundo. Classifique como ATENDIMENTO_MAQUINA.
+- CUIDADO COM ÁUDIOS CURTOS (< 12s): Frases complexas, cortadas ou bem articuladas (ex: "se você está aqui, senhor", "um momento por favor", "a questão é...") ditas em menos de 12 segundos SÃO típicos recortes de URA/TTS. Humanos raramente falam dessa forma logo no primeiro segundo. Classifique como ATENDIMENTO_MAQUINA.
 - Se Score Forense indicar HUMANO (<=-0.15), classifique como HUMANO, mesmo que o texto não tenha "alô".
 - Se houver Beep Detectado + qualquer texto -> ATENDIMENTO_MAQUINA.
 - ATENÇÃO AO TIPO DE BEEP:
@@ -259,7 +259,7 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
         # Evita analisar espectro de ruído puro (Mudo/Falha) para não acionar falso robô por periodicidade estática
         is_mute_or_fail = any(kw in classification_now for kw in ["MUD", "FALHA", "REJEIÇÃO", "PRESA", "DELAY"])
 
-        if (duration < 10.0 and rms_now > 0.005 and self.forensic_enabled and not is_mute_or_fail):            
+        if (duration < 4.0 and rms_now > 0.005 and self.forensic_enabled and not is_mute_or_fail):            
             print(f"   🔬 Verificação Espectral: Áudio curto e ativo ({duration:.1f}s, RMS={rms_now:.3f}) - Classe base: {classification_now}")
             try:
                 from src.forensic_analyzer import analyze_spectral_features
@@ -327,8 +327,17 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
             except Exception as e:
                 print(f"   ⚠️ Verificação espectral curta falhou: {e}")
         # ──────────────────────────────────────────────────────────────────────────
+        # NOVO (v4.1.2): Proteção de Silêncio/Mudo
+        # Se o sistema já identificou Silêncio (LIGAÇÃO MUDA) pela regra de RMS, 
+        # nós pulamos a análise forense pesada para evitar falsos positivos
+        # de Robô (visto que o silêncio absoluto tem baixa variância tonal).
+        classification_upper = result.get("classificacao", "").upper()
+        if "LIGAÇÃO MUDA" in classification_upper or "LIGACAO MUDA" in classification_upper:
+            print(f"   🤫 Silêncio detectado (RMS: {result.get('rms',0):.5f}) - Respeitando veredito e pulando Forense.")
+            return result
+        # ──────────────────────────────────────────────────────────────────────────
         
-        if duration >= 10.0:
+        if duration >= 5.0:
             # Garante que o diarizador está carregado (Lazy Loading)
             if self.diarizer is None:
                 try:
@@ -350,13 +359,31 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                      except: 
                          spectral = {}
 
-                # Roda Diarização
+                # Tenta recuperar dados de diarização já processados pela base
+                num_speakers = result.get("num_speakers", 0)
+                overlap_ratio = result.get("overlap_ratio", 0.0)
+                turns = result.get("trocas_turno", 0)
+                is_human_dialogue = num_speakers >= 2 and turns >= 2
+
+                # Se a base pulou a diarização (ex: por causa do RAG Early Check), 
+                # mas agora o Forensic precisa dela (ex: p/ Veto), executamos.
+                if num_speakers == 0:
+                    try:
+                        diar_result = self.diarizer.process_file(file_path)
+                        num_speakers = diar_result.get("num_speakers", 0)
+                        overlap_ratio = diar_result.get("overlap_ratio", 0.0)
+                        turns = diar_result.get("turns", 0)
+                        is_human_dialogue = diar_result.get("is_likely_human_dialogue", False)
+                        
+                        # Atualiza o dicionário principal para o LLM ver
+                        result["num_speakers"] = num_speakers
+                        result["overlap_ratio"] = overlap_ratio
+                        result["trocas_turno"] = turns
+                    except Exception as e:
+                        print(f"   ⚠️ Erro na diarização forense (fallback): {e}")
+
                 try:
-                    diar_result = self.diarizer.process_file(file_path)
-                    num_speakers = diar_result.get("num_speakers", 0)
-                    overlap_ratio = diar_result.get("overlap_ratio", 0.0)
-                    turns = diar_result.get("turns", 0)
-                    is_human_dialogue = diar_result.get("is_likely_human_dialogue", False)
+                    # Transcrição já está em result["transcricao"]
                     transcricao_lower = result.get("transcricao", "").lower().strip()
                     
                     # Importa função de score
@@ -371,7 +398,7 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                         transcricao=transcricao_lower,
                         is_likely_human_dialogue=is_human_dialogue
                     )
-                    
+                        
                     print(f"   📊 Score Forense: {score:.2f} | Falantes: {num_speakers} | Overlap: {overlap_ratio:.1%}")
                     
                     # Armazena metadados
@@ -585,7 +612,7 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
         f_score = result.get("forensic_score", 1.0)
         has_human_physics = f_score <= -0.15 and result.get("num_speakers", 0) > 0
         
-        if self.llm_enabled and (result["transcricao"] or has_human_physics):
+        if self.llm_enabled and (result["transcricao"] or has_human_physics or force_llm):
             print(f"   🤖 Enviando para IA analisar contexto...")
                 
             # Usa campos explícitos (sem parsing de string)

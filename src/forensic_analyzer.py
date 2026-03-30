@@ -344,8 +344,10 @@ def compute_forensic_score(overlap_ratio, turns, spectral, num_speakers, transcr
             details.append("Alta Variação Tonal (Humano)")
         
         if spectral["rolloff_mean"] < 1800: 
-            score += 0.4 
-            details.append("Rolloff Baixo (Codec/Sintético)")
+            # Peso maior em áudios curtos (codec agressivo é sinal de URA)
+            r_weight = 0.6 if spectral.get("duration", 10) < 8.0 else 0.4
+            score += r_weight
+            details.append(f"Rolloff Baixo (Codec/Sintético) - Peso: {r_weight}")
 
         if spectral["flatness_mean"] > 0.3:
             score += 0.15
@@ -356,8 +358,10 @@ def compute_forensic_score(overlap_ratio, turns, spectral, num_speakers, transcr
         score += 0.3 
         details.append("Nenhum Falante Detectado")
     elif num_speakers == 1:
-        score += 0.1
-        details.append("Monólogo (1 falante)")
+        # Monólogo em chamada curta é MUITO suspeito de URA/TTS
+        s_weight = 0.4 if spectral and spectral.get("duration", 10) < 8.0 else 0.1
+        score += s_weight
+        details.append(f"Monólogo (1 falante) - Suspeita Alta em áudio curto: +{s_weight}")
 
     # D. Palavras-chave (Calculado antes para influenciar Veto)
     keywords_robo = ["atendimento", "menu", "tecla", "opção", "pressione", "disque", "exclusivos para você", "mutirão de ofertas"]

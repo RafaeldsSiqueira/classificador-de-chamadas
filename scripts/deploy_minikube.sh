@@ -36,8 +36,8 @@ fi
 
 # Checar se Minikube já está rodando
 if ! minikube status | grep -q "host: Running"; then
-    echo "⚙️  Ligando Turbinas: Subindo Minikube com 12 CPUs e 20GB de RAM..."
-    minikube start --memory=20000 --cpus=12 --disk-size=40g --driver=docker
+    echo "⚙️  Ligando Turbinas: Subindo Minikube com 12 CPUs e 17GB de RAM..."
+    minikube start --memory=17000 --cpus=12 --disk-size=40g --driver=docker
 fi
 
 echo "🔌 Ativando Roteamento (Ingress & Metrics)..."
@@ -84,9 +84,18 @@ kubectl apply -f plataforma_api/k8s/05-frontend.yaml         # Frontend Streamli
 kubectl apply -f plataforma_api/k8s/06-hpa.yaml              # Auto-scaling (API: até 8x, Worker: até 5x)
 
 
+# 7. Sincronização e Reinício (Garante que a última versão do código suba)
+echo "🔄 Sincronizando: Reiniciando Pods para carregar imagens novas..."
+kubectl rollout restart deployment classificador-api -n classificador
+kubectl rollout restart deployment classificador-worker -n classificador
+kubectl rollout restart deployment classificador-frontend -n classificador
+
+# Aguarda um pouco para os nomes novos aparecerem no log
+sleep 2
+
 echo ""
 echo "================================================================="
-echo "✅ BINGO! Deploy Realizado com Sucesso."
+echo "✅ BINGO! Deploy Realizado e Pods Reiniciados com Sucesso."
 echo "================================================================="
 echo "🌐 Acesse o painel colando esse(s) IP(s) no seu Navegador:"
 minikube ip

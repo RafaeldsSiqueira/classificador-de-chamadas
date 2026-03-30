@@ -829,7 +829,11 @@ class CallClassifier:
         if len(text) > 5:
             # Normaliza texto antes da busca para melhorar matches
             normalized_for_rag = self.normalize_text_for_rag(text_normalized)
-            rag_match, rag_score = self.rag.search(normalized_for_rag, threshold=0.50)
+            try:
+                rag_match, rag_score = self.rag.search(normalized_for_rag, threshold=0.50)
+            except Exception as e:
+                print(f"   ⚠️  Erro na busca RAG principal ignorado: {e}")
+                rag_match, rag_score = None, 0.0
             
             # Threshold principal: 0.62 (62%)
             if rag_match and rag_score >= 0.62:
