@@ -1,6 +1,6 @@
 # Relatório de Implantação e Otimização do Classificador em VM 🚀
 
-Este documento consolida as alterações vitais de infraestrutura e aplicação necessárias para subir o *Classificador de Chamadas* (v4.1) em uma Máquina Virtual robusta (Ex: 24GB RAM / 14 vCPUs). Sem essas configurações, o sistema sofre de gargalos de I/O, OOMKills e erros de dimensionalidade vetorial.
+Este documento consolida as alterações vitais de infraestrutura e aplicação necessárias para subir o *Classificador de Chamadas* (**v4.2**) em uma Máquina Virtual robusta (Ex: 24GB RAM / 14 vCPUs). Sem essas configurações, o sistema sofre de gargalos de I/O, OOMKills e erros de dimensionalidade vetorial.
 
 ## 1. Desbloqueio de Hardware do Minikube
 
@@ -195,7 +195,91 @@ kubectl rollout restart deployment/classificador-worker -n classificador
 
 ---
 
-## 5. Preparação para o Futuro (Servidores com GPU / Inteligência Artificial)
+## 5. Monitoramento do Deploy (Durante o Build)
+
+O script `deploy_minikube.sh` constrói **3 imagens Docker** dentro do contexto do Minikube. Como ele roda `eval $(minikube docker-env)` internamente, as imagens ficam **dentro da VM do Minikube**, não visíveis no Docker da máquina hospedeira.
+
+### Como monitorar em outro terminal enquanto o deploy roda:
+
+**Ver o progresso do build das imagens (dentro do Minikube):**
+```bash
+eval $(minikube docker-env)
+docker images | grep meu-classificador
+# Coluna "CREATED" mostra quando cada imagem foi construída
+# Esperado: api, worker e frontend com timestamps recentes
+eval $(minikube docker-env -u)  # Volta ao contexto normal
+```
+
+**Ver uso de recursos (o Minikube consome CPU durante o build):**
+```bash
+docker stats --no-stream
+# CONTAINER=minikube com ~20-30% CPU = build em andamento
+```
+
+**Acompanhar nascimento dos pods após o build:**
+```bash
+kubectl get pods -n classificador -w
+# Quando AGE mostrar poucos minutos (ex: "2m") = pods novos subiram
+```
+
+### Tempo estimado por fase:
+| Fase | Imagem | Tempo |
+|------|--------|-------|
+| 1 | `meu-classificador-api` | ~5-10 min |
+| 2 | `meu-classificador-worker` | ~15-25 min (mais pesada: Torch, Whisper, Pyannote) |
+| 3 | `meu-classificador-frontend` | ~3-5 min |
+
+> **Nota:** Segundo deploy em diante é mais rápido pois o Docker aproveita camadas em cache. Só reconstrói a partir da camada que mudou (geralmente o COPY do código).
+
+### Validação Final do Deploy
+```bash
+# 1. Todos os pods Running com AGE recente?
+kubectl get pods -n classificador
+
+# 2. ChromaDB carregou corretamente no worker?
+kubectl logs deployment/classificador-worker -n classificador | grep -E "ChromaDB|carregado|padrões"
+# Esperado: "RAG: ChromaDB carregado com 38 padrões na memória."
+
+# 3. Zero erros de shape?
+kubectl logs deployment/classificador-worker -n classificador | grep -i "shape"
+# Esperado: nenhuma linha
+```
+
+---
+
+## 6. Migração para ChromaDB (v4.2 — Substitui o JSON Legado)
+
+A partir da v4.2, o RAG usa **ChromaDB** como banco vetorial persistente, eliminando definitivamente os erros de `shape mismatch` (384 vs 768 dimensões).
+
+**Instalar dependências (na VM hospedeira):**
+```bash
+# Instalar pip se não existir
+sudo apt update && sudo apt install -y python3-pip
+
+# Instalar ChromaDB e Sentence Transformers
+pip3 install "chromadb>=1.0.0" "sentence-transformers>=2.2.0" --break-system-packages
+```
+
+**Migrar o banco (executar 1 vez na VM):**
+```bash
+cd ~/Documentos/classificador-de-chamadas
+python3 scripts/migrar_rag_para_chroma.py --force
+```
+
+**Verificar integridade:**
+```bash
+python3 -c "
+import chromadb
+client = chromadb.PersistentClient(path='data/chroma_db')
+print(f'✅ {client.get_collection(\"padroes_rag\").count()} padrões no ChromaDB')
+"
+# Esperado: ✅ 38 padrões no ChromaDB
+```
+
+> Após a migração, o sistema usa automaticamente o ChromaDB. O `vector_store.json` é mantido como backup.
+
+---
+
 
 Se o classificador-de-chamadas no futuro crescer e justificar o aluguel de uma máquina suprema com placa de vídeo (Ex: Nvidia L4, T4, A10g), toda essa estrutura do Kubernetes será reaproveitada perfeitamente. Você só precisará atualizar as seguintes 4 chaves para liberar a Inteligência Artificial acelerada por Hardware:
 
