@@ -29,7 +29,12 @@ metadata:
     app: classificador-worker
     component: whisper-processor
 spec:
-  replicas: 1        # Começa com 1. O HPA escala até 5 automaticamente.
+  replicas: 2        # Começa com 2 para processamento mais rápido (alinha com o HPA minReplicas: 2)
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
   selector:
     matchLabels:
       app: classificador-worker
@@ -38,17 +43,20 @@ spec:
       labels:
         app: classificador-worker
     spec:
+      terminationGracePeriodSeconds: 120    # ⏳ NOVO: Aguarda terminar o áudio atual (até 2 mins) antes de matar o pod
       containers:
         - name: worker
           image: meu-classificador-worker:latest
           imagePullPolicy: IfNotPresent
-          command: ["python3", "scripts/worker_redis.py"]
+          command: ["python3", "-u", "scripts/worker_redis.py"] # 📝 NOVO: -u faz stdout unbuffered
           # Injeta as variáveis do ConfigMap
           envFrom:
             - configMapRef:
                 name: app-config
           # Injeta as variáveis individuais do Secret
           env:
+            - name: PYTHONUNBUFFERED # 📝 NOVO: Força logs a saírem instantaneamente
+              value: "1"
             - name: GEMINI_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -74,11 +82,11 @@ spec:
               value: "6"
           resources:
             requests:
-              memory: "5Gi"    # Whisper Large-v3-Turbo exige ~3GB mínimo + buffer de carregamento
-              cpu: "3000m"     # 3 CPU core mínimo para não engasgar o carregamento paralelo
+              memory: "3584Mi" # Base mantida em ~3.5GB para agendamento rápido
+              cpu: "2500m"
             limits:
-              memory: "9Gi"    # Máximo 9GB (para picos com Pyannote + LLM + Vetores 384) e OOM mitigado no cluster
-              cpu: "6000m"     # Limitador teto de 6 cores (preservando host)
+              memory: "6656Mi" # MÁXIMO ABSOLUTO SEGURO: 6.5GB por Worker (13GB total) para caber nos 17GB da VM sem derrubar o Kernel
+              cpu: "6000m"
               # nvidia.com/gpu: "1" # <--- DESCOMENTE AQUI PARA USAR GPU NVIDIA EM MAQUINAS FUTURAS
           volumeMounts:
             - name: uploads-storage
@@ -87,13 +95,19 @@ spec:
               mountPath: /app/data
             - name: relatorios-storage
               mountPath: /app/relatorios
-          # Probe corrigida: usa python3 nativo (sem dependência de pgrep/procps)
-          # Verifica se o ambiente Python está saudável e consegue importar redis
+          # 🚀 NOVO: Verifica se subiu, se carregar rápido já libera! Se demorar, aguarda até 3 mins.
+          startupProbe:
+            exec:
+              command: ["python3", "-c", "import redis, sys; sys.exit(0)"]
+            periodSeconds: 10
+            failureThreshold: 18 # 18 * 10s = 180s pra conseguir carregar o Whisper+Pyannote no frio
+            
+          # Verifica se o ambiente Python continuou saudável após o start
           livenessProbe:
             exec:
               command: ["python3", "-c", "import redis, sys; sys.exit(0)"]
-            initialDelaySeconds: 90   # Whisper Large-v3-Turbo demora até 90s para carregar
             periodSeconds: 60
+            timeoutSeconds: 15
             failureThreshold: 3
       volumes:
         - name: uploads-storage

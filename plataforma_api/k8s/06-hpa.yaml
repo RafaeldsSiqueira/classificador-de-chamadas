@@ -7,8 +7,13 @@
 #   1. Você tem 1 Worker rodando.
 #   2. O cliente envia 200 áudios de uma vez — fila Redis explode.
 #   3. O Worker está com CPU em 90% (acima do threshold de 70%).
-#   4. HPA detecta isso e instancia 2, 3, 4... até 5 Workers em paralelo.
+#   4. HPA detecta isso e instancia novos Workers em paralelo.
 #   5. Fila processa mais rápido, CPU baixa, HPA remove Workers extras.
+#
+# REGRA DE OURO (MEMÓRIA):
+#   - Cada Worker (Whisper Large) consome ~4GB-6.5GB de RAM.
+#   - Se sua VM tem 16GB-18GB, o limite SEGURO é de 2 Workers simultâneos.
+#   - Se colocar mais, o sistema sofrerá OOM (Out Of Memory) e travará.
 #
 # Benefícios para o seu negócio:
 #   - Você paga só pelo que usa (em cloud)
@@ -31,8 +36,8 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: classificador-worker     # Aponta para o Worker do Whisper
-  minReplicas: 1                   # Sempre 1 Worker acordado (pronto para processar)
-  maxReplicas: 2                   # Até 2 Workers simultâneos em picos de carga (Teto de 18GB de RAM combinados)
+  minReplicas: 2                   # PISO: 2 Workers cravados. Resposta instantânea e ideal para sua CPU 
+  maxReplicas: 2                   # TETO: 2 Workers. LIMITADO assim pois 3 workers exigiriam 18 cores (Você tem 14).
   metrics:
     # Escala quando CPU média dos Workers passar de 70%
     # NOTA: Memória removida como métrica — o Whisper Large usa ~4GB após carregar
@@ -60,7 +65,7 @@ spec:
     kind: Deployment
     name: classificador-api
   minReplicas: 2                   # Mínimo 2 (Alta Disponibilidade sempre ativa)
-  maxReplicas: 6                   # Máximo 6 APIs em paralelo para rajadas de requests
+  maxReplicas: 4                   # Máximo 4 APIs (Suficiente para a carga atual e economiza RAM)
   metrics:
     - type: Resource
       resource:
