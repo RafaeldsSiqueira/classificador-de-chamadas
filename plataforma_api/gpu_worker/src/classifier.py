@@ -451,7 +451,10 @@ class CallClassifier:
             compression_ratio_threshold=2.4,
             log_prob_threshold=-1.0,
             vad_filter=use_vad,
-            vad_parameters=dict(min_silence_duration_ms=500) if use_vad else None
+            vad_parameters=dict(
+                min_silence_duration_ms=2000, 
+                speech_pad_ms=400
+            ) if use_vad else None
         )
         text = " ".join([s.text for s in segments]).strip().lower()
         
@@ -582,12 +585,12 @@ class CallClassifier:
         # 2. Detectar Atendimento de Máquina via Beep (Mas não retorna ainda!)
         # IMPORTANTE: Se RMS muito baixo, não é beep real de atendimento
         is_beep, freq = self.detect_beep(y, sr)
-        # Se RMS muito baixo (< 0.02), mesmo que detecte beep, não confia
-        # Pode ser apenas ruído de linha, não beep de máquina
-        # MELHORIA v3.1: Threshold aumentado de 0.01 para 0.02 para reduzir alucinações
-        if is_beep and rms_val < 0.02:
-            is_beep = False  # Ignora beep fraco quando RMS muito baixo
-            print(f"   ⚠️  Beep descartado (RMS: {rms_val:.5f} < 0.02)")
+        # Se RMS muito baixo (< 0.01), mesmo que detecte beep, não confia
+        # Pode ser apenas ruído de linha extrema, não beep de máquina
+        # MELHORIA v4.2: Threshold reduzido de 0.02 para 0.01 para aceitar beeps fracos/rápidos
+        if is_beep and rms_val < 0.01:
+            is_beep = False  
+            print(f"   ⚠️  Beep descartado (RMS: {rms_val:.5f} < 0.01)")
         
         result["is_beep"] = is_beep
         beep_details = ""
@@ -595,6 +598,8 @@ class CallClassifier:
             beep_details = f"Beep detectado: {freq:.1f}Hz"
 
         # 3. Transcrever - SEMPRE transcreve, independente do RMS
+        # MUDANÇA v4.2: VAD leniente (2000ms de limite)
+        # vozes robóticas de operadoras agora são toleradas com VAD ativado
         text = self.transcribe(file_path, use_vad=True)
         result["transcricao"] = text
         result["transcricao_original"] = text # Mantém original para auditoria mesmo se filtrado
@@ -727,11 +732,18 @@ class CallClassifier:
             # Tem áudio (não é silêncio absoluto), mas sem fala inteligível
             
             # NOVA LÓGICA v3.2: CLIENTE MUDO vs LIGAÇÃO MUDA
-            # Cliente Mudo = Conexão estabelecida (duração ≥3s) + Presença de áudio (beep OU RMS >0.002)
-            # Ligação Muda = Sem conexão/atendimento
-            
-            # Verifica se há indicadores de CONEXÃO ESTABELECIDA
-            conexao_estabelecida = duration >= 3.0 and (is_beep or rms_val > 0.002)
+            # NOVA LÓGICA v4.2: Resgate Imediato de Máquina Curta via Beep
+            # Se detectou beep sintético, é máquina garantida, mesmo que dure só 2 segundos!
+            if is_beep:
+                result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
+                result["metodo"] = "Heurística"
+                result["detalhes"] = f"Beep sintético detectado em chamada rápida - RMS: {rms_val:.5f} - Dur: {duration:.1f}s"
+                result["origem_conhecida"] = False
+                result["candidato_rag"] = True
+                return self.normalize_result(result)
+
+            # Verifica se há indicadores de CONEXÃO ESTABELECIDA (Sem beep)
+            conexao_estabelecida = duration >= 3.0 and rms_val > 0.002
             
             if conexao_estabelecida:
                 # CLIENTE MUDO: Alguém atendeu mas não fala
@@ -739,11 +751,7 @@ class CallClassifier:
                 result["metodo"] = "Regra"
                 result["origem_conhecida"] = False
                 result["candidato_rag"] = True
-                
-                if is_beep:
-                    result["detalhes"] = f"Atendimento após beep sem fala - RMS: {rms_val:.5f} - Dur: {duration:.1f}s"
-                else:
-                    result["detalhes"] = f"Conexão ativa sem fala - RMS: {rms_val:.5f} - Dur: {duration:.1f}s"
+                result["detalhes"] = f"Conexão ativa sem fala detectada - RMS: {rms_val:.5f} - Dur: {duration:.1f}s"
                 
                 # Refinamento por duração
                 if duration >= 30.0:
@@ -752,14 +760,13 @@ class CallClassifier:
                 # EDGE CASE: Marca para auditoria se RMS está na zona limítrofe (borderline)
                 if 0.002 <= rms_val <= 0.005:
                     result["requer_auditoria"] = True
-                    result["motivo_auditoria"] = f"RMS limítrofe ({rms_val:.5f}) - verificar se é realmente cliente mudo ou ligação muda"
+                    result["motivo_auditoria"] = f"RMS limítrofe ({rms_val:.5f}) - verificar se é cliente mudo ou ligação muda"
                     print(f"   ⚠️  Marcado para AUDITORIA: RMS limítrofe {rms_val:.5f}")
                 
                 return self.normalize_result(result)
             
-            # Se NÃO há conexão estabelecida → continua para LIGAÇÃO MUDA
-            # Se RMS muito baixo (< 0.05), sem texto confiável, é ligação muda (ruído mínimo)
-            # RMS < 0.05 indica que não há áudio útil, apenas ruído de linha
+            # Se NÃO há conexão estabelecida e NÃO teve beep → continua para LIGAÇÃO MUDA
+            # Casos com RMS muito baixo que tiveram transcrição alucinada (Filtrada) são suspeitos
             if rms_val < 0.05:
                 result["classificacao"] = "LIGAÇÃO MUDA"
                 result["metodo"] = "Regra"
@@ -767,8 +774,6 @@ class CallClassifier:
                 result["candidato_rag"] = True
                 result["detalhes"] = f"Áudio mínimo/ruído sem fala útil - RMS: {rms_val:.5f} - Dur: {duration:.1f}s"
                 
-                # MELHORIA v3.1: Flag para auditoria humana
-                # Casos com RMS muito baixo que tiveram transcrição (mesmo filtrada) são suspeitos
                 # Tripla confirmação: marca para revisão manual
                 if rms_val < 0.02 and duration > 2.0:
                     result["requer_auditoria"] = True
@@ -777,35 +782,31 @@ class CallClassifier:
                 
                 return self.normalize_result(result)
             
-            if is_beep:
-                # Vai ser tratado no bloco 4.2 abaixo
-                pass
+            # Sem beep e sem fala -> CLIENTE MUDO Clássico (ou Ruído Falso Positivo VAD)
+            # RMS >= 0.05 indica que há mídia ativa (ar na linha) mas texto veio vazio
+            if duration <= 2.5:
+                result["classificacao"] = "FALHA DE SINAL / REJEIÇÃO"
+                result["metodo"] = "Heurística"
+                result["origem_conhecida"] = False
+                result["candidato_rag"] = True
+            elif 2.5 < duration < 8.0:
+                result["classificacao"] = "CLIENTE MUDO / DELAY"
+                result["metodo"] = "Heurística"
+                result["origem_conhecida"] = False
+                result["candidato_rag"] = True
+            elif duration >= 9.5:
+                result["classificacao"] = "LINHA PRESA / PROBLEMA TÉCNICO"
+                result["metodo"] = "Heurística"
+                result["origem_conhecida"] = False
+                result["candidato_rag"] = True
             else:
-                # Sem beep e sem fala -> CLIENTE MUDO Clássico (ou Ruído)
-                # RMS >= 0.05 indica que há mídia ativa (ar na linha), mas sem fala
-                if duration <= 2.5:
-                    result["classificacao"] = "FALHA DE SINAL / REJEIÇÃO"
-                    result["metodo"] = "Heurística"
-                    result["origem_conhecida"] = False
-                    result["candidato_rag"] = True
-                elif 2.5 < duration < 8.0:
-                    result["classificacao"] = "CLIENTE MUDO / DELAY"
-                    result["metodo"] = "Heurística"
-                    result["origem_conhecida"] = False
-                    result["candidato_rag"] = True
-                elif duration >= 9.5:
-                    result["classificacao"] = "LINHA PRESA / PROBLEMA TÉCNICO"
-                    result["metodo"] = "Heurística"
-                    result["origem_conhecida"] = False
-                    result["candidato_rag"] = True
-                else:
-                    result["classificacao"] = "CLIENTE MUDO"
-                    result["metodo"] = "Regra"
-                    result["origem_conhecida"] = False
-                    result["candidato_rag"] = True
-                 
-                result["detalhes"] = f"Mídia ativa sem fala detectada - Dur: {duration:.1f}s"
-                return self.normalize_result(result)
+                result["classificacao"] = "CLIENTE MUDO"
+                result["metodo"] = "Regra"
+                result["origem_conhecida"] = False
+                result["candidato_rag"] = True
+             
+            result["detalhes"] = f"Mídia ativa sem fala detectada - Dur: {duration:.1f}s"
+            return self.normalize_result(result)
 
         # 4. Analisar conteúdo textual
         
