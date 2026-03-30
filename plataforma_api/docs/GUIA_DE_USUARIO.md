@@ -1,10 +1,50 @@
-# Guia de Usuário - Classificador de Chamadas
+# Guia de Usuário - Classificador de Chamadas v4.2
+
+---
+
+## 0. Pré-Requisitos: Instalação de Dependências (Novo Servidor)
+
+Antes de rodar o deploy ou acessar o sistema, certifique-se de que as bibliotecas de IA estão instaladas na VM:
+
+### Instalar pip e dependências de IA
+```bash
+# 1. Instalar pip (caso não exista)
+sudo apt update && sudo apt install -y python3-pip
+
+# 2. Instalar ChromaDB e Sentence Transformers
+pip3 install "chromadb>=1.0.0" "sentence-transformers>=2.2.0" --break-system-packages
+
+# 3. Ou instalar tudo de uma vez via requirements
+pip3 install -r requirements.txt --break-system-packages
+```
+
+### Migrar banco vetorial (executar 1 vez)
+O sistema v4.2 usa **ChromaDB** como banco vetorial persistente. Após instalar as dependências:
+```bash
+cd ~/Documentos/classificador-de-chamadas
+python3 scripts/migrar_rag_para_chroma.py --force
+```
+
+**Verificar se migrou corretamente:**
+```bash
+python3 -c "
+import chromadb
+client = chromadb.PersistentClient(path='data/chroma_db')
+print(f'✅ {client.get_collection(\"padroes_rag\").count()} padrões no ChromaDB')
+"
+# Esperado: ✅ 38 padrões no ChromaDB
+```
+
+> 📖 Para o guia completo de instalação e deploy, veja: [GUIA_MIGRACAO_PRODUCAO.md](./GUIA_MIGRACAO_PRODUCAO.md)
+
+---
 
 ## Controle de Acesso e Segurança (VPN)
 
 Ao rodar a aplicação através do Kubernetes (Minikube) na sua máquina virtual, a comunicação com a API é feita de forma interna. Para acessar a interface visual (Dashboard Streamlit), utilizamos um proxy via Docker (`socat`) que redireciona o tráfego da rede externa (VPN) para dentro do Kubernetes.
 
 Abaixo, detalhamos três opções para limitar e proteger quem pode acessar a aplicação.
+
 
 ### Opção 1: Travar a porta EXCLUSIVAMENTE para a VPN (Recomendado e Fácil)
 
