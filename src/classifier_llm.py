@@ -420,11 +420,34 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                              print(f"   🚫 RAG HIT cancelado pelo Forense.")
                              result["classificacao"] = "INCERTO (RAG VETADO)"
                     elif score >= 0.4:
-                         print(f"   🤖 FORENSE VETOU HUMANO! Confirmado ROBÔ (Score {score:.2f}). Bypass LLM.")
-                         result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
-                         result["detalhes"] += f" [VETO FORENSE: Máquina Confirmada (Score {score:.2f})]"
-                         result["force_llm"] = False
-                         should_skip = True
+                         # ──────────────────────────────────────────────────────────────────
+                         # VETO DE MÁQUINA INTELIGENTE (v4.3)
+                         # Distingue silêncio digital (máquina) de ruído de presença humana:
+                         #   RMS < 0.01  → silêncio absoluto/digital → URA aguardando DTMF → MÁQUINA
+                         #   RMS 0.01-0.05 → ruído ambiente (respiração, AC) → humano quieto → CLIENTE MUDO
+                         # Só aplica a distinção se: base era CLIENTE MUDO + sem transcrição.
+                         # Se tiver voz transcrita, ignora (o forense tem autoridade plena).
+                         # ──────────────────────────────────────────────────────────────────
+                         rms_val = result.get("rms", 0.0)
+                         base_class = result.get("classificacao", "").upper()
+                         has_voice = bool(result.get("transcricao", "").strip())
+                         is_ambient_human_silence = (
+                             "CLIENTE MUDO" in base_class
+                             and 0.01 <= rms_val < 0.05
+                             and not has_voice
+                         )
+
+                         if is_ambient_human_silence:
+                             # Ruído de presença humana: forense não tem autoridade para vetar → CLIENTE MUDO preservado
+                             print(f"   ⚠️ FORENSE: Score {score:.2f} suspeita máquina, mas RMS {rms_val:.5f} indica presença humana (ruído ambiente) → CLIENTE MUDO preservado.")
+                             result["detalhes"] += f" [Forense abstém: RMS ambiente ({rms_val:.5f}) indica presença humana, não silêncio digital]"
+                         else:
+                             # Silêncio absoluto (< 0.01) OU tem voz → forense tem autoridade plena
+                             print(f"   🤖 FORENSE VETOU HUMANO! Confirmado ROBÔ (Score {score:.2f}). Bypass LLM.")
+                             result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
+                             result["detalhes"] += f" [VETO FORENSE: Máquina Confirmada (Score {score:.2f})]"
+                             result["force_llm"] = False
+                             should_skip = True
 
                 except Exception as e:
                     print(f"   ⚠️ Erro na análise forense: {e}")

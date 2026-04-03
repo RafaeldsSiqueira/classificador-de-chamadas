@@ -44,7 +44,12 @@ echo "🔌 Ativando Roteamento (Ingress & Metrics)..."
 minikube addons enable ingress
 minikube addons enable metrics-server
 
-# 4. Build de Imagens Docker Nativas do Cluster
+# 4. Sincroniza src/ → gpu_worker/src/ (garante que ambos estejam idênticos)
+echo "🔁 Sincronizando src/ → plataforma_api/gpu_worker/src/..."
+rsync -a --checksum src/ plataforma_api/gpu_worker/src/
+echo "   ✅ Código fonte sincronizado."
+
+# 5. Build de Imagens Docker Nativas do Cluster
 echo "🐳 Redirecionando contexto Docker para dentro do Minikube..."
 eval $(minikube docker-env)
 
