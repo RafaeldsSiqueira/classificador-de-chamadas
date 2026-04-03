@@ -760,9 +760,11 @@ def show_audit():
         """
         st.markdown(transcript_box, unsafe_allow_html=True)
         
-        # JSON Toggler
+        # JSON Toggler (Sem nome dinâmico para não quebrar o Virtual DOM do React do Streamlit)
         with st.expander("🔍 Metadados Técnicos (JSON)"):
-            st.json(c)
+            import json
+            # st.code renderizando uma string recém-criada garante que o cache do painel ignore e atualize 100% das vezes sem quebrar
+            st.code(json.dumps(c, ensure_ascii=False, indent=4), language="json")
             
     else:
         st.info("👈 Selecione uma chamada na lista para auditar.")
