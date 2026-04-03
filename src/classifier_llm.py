@@ -35,7 +35,7 @@ except ImportError:
 load_dotenv()
 
 class SmartCallClassifier(CallClassifier):
-    def __init__(self, api_key=None, model_size="large-v3-turbo", device="cpu", compute_type="int8", use_groq_first=True):
+    def __init__(self, api_key=None, model_size="large-v3-turbo", device="cpu", compute_type="int8", use_groq_first=False):
         # Inicializa o classificador original (carrega Whisper, etc)
         super().__init__(model_size, device, compute_type)
         
@@ -54,15 +54,15 @@ class SmartCallClassifier(CallClassifier):
             # Se não tem Gemini, mas tem Groq, força Groq
             if self.groq_api_key:
                  self.llm_enabled = True
-                 self.use_groq_first = True
+                 self.use_groq_first = False
         else:
             try:
                 # SDK v1+ Client
                 self.client = genai.Client(api_key=self.api_key)
                 # Modelo definido na chamada (stateless)
-                self.model_name = "gemini-2.5-flash-lite" 
+                self.model_name = "gemini-2.5-flash"  # Atualizado: 2.0-flash descontinuado em jun/2026
                 self.llm_enabled = True
-                print(f"✅ Modo Inteligente (LLM) Ativado! Modelo Backup: {self.model_name}")
+                print(f"✅ Modo Inteligente (LLM) Ativado! Modelo: {self.model_name}")
             except Exception as e:
                 print(f"❌ Erro ao inicializar client Gemini: {e}")
                 self.llm_enabled = False
@@ -104,23 +104,52 @@ class SmartCallClassifier(CallClassifier):
         # Contexto Forense (se disponível)
         forensic_context_str = ""
         if forensic_data:
+             spectral_prob = forensic_data.get('spectral_machine_prob')
+             spectral_warning = forensic_data.get('spectral_warning', False)
+
+             spectral_alert = ""
+             if spectral_warning and spectral_prob is not None:
+                 spectral_alert = f"""
+!!! ATENÇÃO PRIORITÁRIA: Análise espectral indica ALTA PROBABILIDADE de voz sintética
+(TTS/URA) nesta chamada curta. Score espectral de máquina = {spectral_prob:.2f} (limiar crítico: 0.50).
+ISTO INCLINA FORTEMENTE PARA ATENDIMENTO_MAQUINA. Somente classifique como HUMANO
+se a transcrição contiver diálogo inequivocamente humano (resposta contextual, emoção clara).
+Frases como 'se você está aqui, senhor' SÃO frases de URA interativa! Desconfie!
+!!!"""
+             elif spectral_prob is not None and spectral_prob >= 0.25:
+                 spectral_alert = f"\nATENÇÃO: Indicadores moderados de voz sintética (Score espectral={spectral_prob:.2f}). Analise com cuidado."
+
+             score_val = forensic_data.get('score')
+             score_str = f"{score_val:.2f}" if score_val is not None else "N/A"
              forensic_context_str = f"""
 METADADOS FORENSES (Análise Avançada):
-- Score Sintético: {forensic_data.get('score', 0):.2f} (Veredicto: {forensic_data.get('verdict', 'N/A')})
+- Score Sintético: {score_str} (Veredicto: {forensic_data.get('verdict', 'N/A')})
 - Falantes Detectados: {forensic_data.get('num_speakers', 0)}
 - Taxa de Sobreposição (Overlap): {forensic_data.get('overlap_ratio', 0):.1%} (Humano > 1%)
 - Análise Espectral: {forensic_data.get('spectral_verdict', 'N/A')}
+{spectral_alert}
 """
 
         # Prompt melhorado com mais contexto
+        texto_final = text if text.strip() else "[MUDO/RUÍDO - Nenhuma fala isolada detectada pelo filtro]"
+        
+        vad_alert = ""
+        if not text.strip() and forensic_data and forensic_data.get('score', 0) <= -0.15:
+             vad_alert = """
+!!! ATENÇÃO: O TEXTO ESTÁ VAZIO MAS A LINHA ESTÁ ATIVA COM SOBREPOSIÇÃO HUMANA !!!
+O filtro de áudio (VAD) removeu todo o som porque a URA e um HUMANO estavam descrevendo um ruído complexo juntos (Falantes detectados fisicamente).
+Baseado nestes metadados forenses, você DEVE classificar este áudio como HUMANO, pois há interação na linha.
+!!!"""
+
         prompt = f"""
 Você é um auditor especializado em classificação de chamadas telefônicas.
 
 CONTEXTO DO ÁUDIO:
-- Transcrição: "{text}"
+- Transcrição: "{texto_final}"
 - Duração: {duration:.1f}s
 - RMS Médio: {rms:.4f} {"(Áudio ativo)" if rms > 0.01 else "(Baixo volume)"}
 - Beep Detectado: {"Sim" if is_beep else "Não"}
+{vad_alert}
 {forensic_context_str}
 
 CONTEXTO HISTÓRICO (RAG):
@@ -132,20 +161,26 @@ CATEGORIAS DISPONÍVEIS:
 3. HUMANO - Interação humana real com diálogo
 4. FALHA_SINAL - Queda imediata (<3s) ou áudio corrompido
 5. CLIENTE_MUDO - Silêncio de 3-9s sem fala detectada
-6. LINHA_PRESA - Silêncio prolongado >9s indicando problema técnico
+6. LIGACAO_MUDA - Silêncio prolongado >9s ou ruído sem fala
 7. OUTRO - Caso não categorizado ou ambíguo
 
-INSTRUÇÕES:
-- Analise o contexto completo (texto + metadados de áudio + forense se houver)
-- Se houver beep + texto sobre recado/caixa postal -> ATENDIMENTO_MAQUINA
-- Se texto longo com saudação natural -> HUMANO
-- REGRA DE OURO: Se o áudio tiver mais de 15 segundos MAS a transcrição contiver apenas 1 ou 2 palavras soltas (ex: "números", "alô"), CLASSIFIQUE RIGOROSAMENTE COMO ATENDIMENTO_MAQUINA. Humanos reais não retém a linha por 20s em silêncio absoluto para dizer uma única palavra.
-- Se Score Forense indicar ROBÔ (>0.3) considere ATENDIMENTO_MAQUINA independente do que estiver escrito. A Análise Forense (Física do Espectro) SOBREPÕE a transcrição de texto.
-- Se Score Forense indicar HUMANO (<-0.2) considere fortemente HUMANO
-- Use a duração e RMS para validar a classificação
+INSTRUÇÕES FUNDAMENTAIS DE DECISÃO:
+- O Score Forense (Física do Áudio) é mais importante que o sentido do Texto!
+- Se Score Forense indicar ROBÔ (>0.3), classifique como ATENDIMENTO_MAQUINA, mesmo que o texto pareça pessoa real.
+- CUIDADO COM ÁUDIOS CURTOS (< 12s): Frases complexas, cortadas ou bem articuladas (ex: "se você está aqui, senhor", "um momento por favor", "a questão é...") ditas em menos de 12 segundos SÃO típicos recortes de URA/TTS. Humanos raramente falam dessa forma logo no primeiro segundo. Classifique como ATENDIMENTO_MAQUINA.
+- Se Score Forense indicar HUMANO (<=-0.15), classifique como HUMANO, mesmo que o texto não tenha "alô".
+- Se houver Beep Detectado + qualquer texto -> ATENDIMENTO_MAQUINA.
+- ATENÇÃO AO TIPO DE BEEP:
+  * Se Tipo de Beep = "TOQUE" e sem fala detectada:
+    - Score Forense HUMANO (<=-0.15) → CLIENTE_MUDO
+    - Score neutro/indeterminado → CLIENTE_MUDO (benefício da dúvida)
+    - Score ROBÔ (>0.3) → ATENDIMENTO_MAQUINA
+  * Se Tipo de Beep = "CAIXA" com texto → ATENDIMENTO_MAQUINA.
+- Textos genéricos longos com Score Forense de HUMANO DEVEM ser classificados como HUMANO.
+- Se a análise Espectral der ALERTA de Voz Sintética, classifique como ATENDIMENTO_MAQUINA.
 
-Responda APENAS em JSON válido:
-{{ "categoria": "...", "confianca": "ALTA|MEDIA|BAIXA", "razao": "explicação detalhada" }}
+Responda APENAS em JSON válido estrito, sem formatação markdown:
+{{ "categoria": "HUMANO", "confianca": "ALTA|MEDIA|BAIXA", "razao": "explicação detalhada focada no peso forense" }}
 """
 
         # OPÇÃO 1: GROQ PRIMEIRO (Prioridade Máxima)
@@ -188,6 +223,8 @@ Responda APENAS em JSON válido:
                 
             return json.dumps({"categoria": "OUTRO", "razao": "Falha APIs (Gemini Off)", "confianca": "BAIXA"})
 
+
+
     # Sobrescrevemos o método classify para injetar a inteligência no final
     # Sobrescrevemos o método classify para injetar a inteligência no final
     def classify(self, file_path):
@@ -202,8 +239,105 @@ Responda APENAS em JSON válido:
         # Só roda forense se tiver duração mínima (10s)
         # CORREÇÃO: A chave no dicionário é "duracao" (pt-br), não "duration"
         duration = result.get('duracao', 0)
+
+        # ──────────────────────────────────────────────────────────────────────────
+        # NOVO: Verificação Espectral para Chamadas Curtas com Heurística HUMANO
+        # Problema: chamadas curtas (< 10s) ignoram o forense completo.
+        # Se a heurística votou HUMANO com base só na transcrição, e o áudio é
+        # curto, existe alto risco de ser TTS/URA (voz sintética com palavras
+        # naturais). A análise espectral sozinha (sem diarização) é suficiente
+        # para detectar a periodicidade de voz sintética.
+        # ──────────────────────────────────────────────────────────────────────────
+        classification_now = result.get("classificacao", "").upper()
+        rms_now = result.get("rms", 0.0)
         
-        if duration >= 10.0:
+        # ⚠️ O áudio de 3.8s ("se você está aqui senhor") não cai em nenhuma heurística
+        # e sai da base como ERRO / EDGE CASE. Portanto, a verificação espectral DEVE
+        # rodar para TODOS os áudios curtos que tenham voz (RMS > 0.005),
+        # não apenas os previamente classificados como HUMANO.
+        # Limiar 0.005 captura IVRs com volume moderado/baixo que antes escapavam.
+        # Evita analisar espectro de ruído puro (Mudo/Falha) para não acionar falso robô por periodicidade estática
+        is_mute_or_fail = any(kw in classification_now for kw in ["MUD", "FALHA", "REJEIÇÃO", "PRESA", "DELAY"])
+
+        if (duration < 4.0 and rms_now > 0.005 and self.forensic_enabled and not is_mute_or_fail):            
+            print(f"   🔬 Verificação Espectral: Áudio curto e ativo ({duration:.1f}s, RMS={rms_now:.3f}) - Classe base: {classification_now}")
+            try:
+                from src.forensic_analyzer import analyze_spectral_features
+                spectral = analyze_spectral_features(file_path)
+                
+                # Indicadores espectrais de voz sintética (TTS/URA):
+                # - f0_periodicity_ratio alto → voz muito regular = sintética
+                # - zcr_std alto indica instabilidade sonora orgânica (sussurro, respiração humana constante cruzando o eixo zero caóticamente)
+                f0_period   = spectral.get("f0_periodicity_ratio", 0.0)
+                spec_flat   = spectral.get("spectral_flatness", 0.5)
+                # O forensic analyzer agora traz o zcr
+                zcr_std     = spectral.get("zcr_std", 0.0)
+                rms         = result.get("rms", 0.05)
+                
+                # Score simples: alta periodicidade F0 + baixa "sujeira" espectral = máquina
+                machine_prob = 0.0
+                reasons = []
+                
+                if f0_period > 0.80:
+                    machine_prob += 0.5
+                    reasons.append(f"F0 muito periódico ({f0_period:.2f})")
+                elif f0_period > 0.65:
+                    machine_prob += 0.25
+                    reasons.append(f"F0 moderadamente periódico ({f0_period:.2f})")
+                    
+                if spec_flat < 0.05:
+                    machine_prob += 0.35
+                    reasons.append(f"Espectro muito limpo ({spec_flat:.3f})")
+                elif spec_flat < 0.12:
+                    machine_prob += 0.15
+                    reasons.append(f"Espectro limpo ({spec_flat:.3f})")
+                
+                # Áudio muito curto COM voz ativa = suspeito (URA curta ou TTS de bip)
+                if duration < 5.0 and rms > 0.015:
+                    machine_prob += 0.30
+                    reasons.append(f"Áudio MUITO curto e ativo ({duration:.1f}s, RMS={rms:.3f}) - Risco Alto de Fragmento URA")
+                    
+                # ABSOLVIÇÃO FORENSE (Ruído Humano):
+                # Se acumulamos probabilidade de máquina, mas o ZCR for MUITO instável (std > 0.05)
+                # Isso indica fortemente Fricativas/Sussurros de um Humano ou ruído de ambiente vivo.
+                if machine_prob > 0 and zcr_std > 0.05:
+                    machine_prob -= 0.25 # Dá o benefício da dúvida
+                    reasons.append(f"ZCR Instável humano/fricativo detectado descontou penalidade (STD={zcr_std:.3f})")
+                
+                # Garante que não baixe de zero
+                machine_prob = max(0.0, machine_prob)
+                
+                result["spectral_machine_prob"] = round(machine_prob, 2)
+                print(f"   📊 Score Espectral de Máquina: {machine_prob:.2f} | Razões: {', '.join(reasons) if reasons else 'nenhuma'}")
+                
+                if machine_prob >= 0.5:
+                    print(f"   ⚠️ ESPECTRO INDICA MÁQUINA ({machine_prob:.2f}) → Forçando confirmação via LLM")
+                    result["force_llm"] = True
+                    result["detalhes"] = result.get("detalhes", "") + \
+                        f" [SUSPEITA ESPECTRAL: Indicadores de voz sintética detectados em chamada curta. Score={machine_prob:.2f}. {'; '.join(reasons)}]"
+                elif machine_prob >= 0.25:
+                    print(f"   ℹ️ ESPECTRO INCERTO ({machine_prob:.2f}) → LLM vai confirmar de qualquer forma")
+                    result["detalhes"] = result.get("detalhes", "") + \
+                        f" [ATENÇÃO ESPECTRAL: Score={machine_prob:.2f}. {'; '.join(reasons)}]"
+                else:
+                    print(f"   ✅ ESPECTRO CONFIRMA HUMANO ({machine_prob:.2f})")
+                    result["detalhes"] = result.get("detalhes", "") + \
+                        f" [Espectro confirma humano (Score={machine_prob:.2f})]"
+                        
+            except Exception as e:
+                print(f"   ⚠️ Verificação espectral curta falhou: {e}")
+        # ──────────────────────────────────────────────────────────────────────────
+        # NOVO (v4.1.2): Proteção de Silêncio/Mudo
+        # Se o sistema já identificou Silêncio (LIGAÇÃO MUDA) pela regra de RMS, 
+        # nós pulamos a análise forense pesada para evitar falsos positivos
+        # de Robô (visto que o silêncio absoluto tem baixa variância tonal).
+        classification_upper = result.get("classificacao", "").upper()
+        if "LIGAÇÃO MUDA" in classification_upper or "LIGACAO MUDA" in classification_upper:
+            print(f"   🤫 Silêncio detectado (RMS: {result.get('rms',0):.5f}) - Respeitando veredito e pulando Forense.")
+            return result
+        # ──────────────────────────────────────────────────────────────────────────
+        
+        if duration >= 5.0:
             # Garante que o diarizador está carregado (Lazy Loading)
             if self.diarizer is None:
                 try:
@@ -225,13 +359,31 @@ Responda APENAS em JSON válido:
                      except: 
                          spectral = {}
 
-                # Roda Diarização
+                # Tenta recuperar dados de diarização já processados pela base
+                num_speakers = result.get("num_speakers", 0)
+                overlap_ratio = result.get("overlap_ratio", 0.0)
+                turns = result.get("trocas_turno", 0)
+                is_human_dialogue = num_speakers >= 2 and turns >= 2
+
+                # Se a base pulou a diarização (ex: por causa do RAG Early Check), 
+                # mas agora o Forensic precisa dela (ex: p/ Veto), executamos.
+                if num_speakers == 0:
+                    try:
+                        diar_result = self.diarizer.process_file(file_path)
+                        num_speakers = diar_result.get("num_speakers", 0)
+                        overlap_ratio = diar_result.get("overlap_ratio", 0.0)
+                        turns = diar_result.get("turns", 0)
+                        is_human_dialogue = diar_result.get("is_likely_human_dialogue", False)
+                        
+                        # Atualiza o dicionário principal para o LLM ver
+                        result["num_speakers"] = num_speakers
+                        result["overlap_ratio"] = overlap_ratio
+                        result["trocas_turno"] = turns
+                    except Exception as e:
+                        print(f"   ⚠️ Erro na diarização forense (fallback): {e}")
+
                 try:
-                    diar_result = self.diarizer.process_file(file_path)
-                    num_speakers = diar_result.get("num_speakers", 0)
-                    overlap_ratio = diar_result.get("overlap_ratio", 0.0)
-                    turns = diar_result.get("turns", 0)
-                    is_human_dialogue = diar_result.get("is_likely_human_dialogue", False)
+                    # Transcrição já está em result["transcricao"]
                     transcricao_lower = result.get("transcricao", "").lower().strip()
                     
                     # Importa função de score
@@ -246,7 +398,7 @@ Responda APENAS em JSON válido:
                         transcricao=transcricao_lower,
                         is_likely_human_dialogue=is_human_dialogue
                     )
-                    
+                        
                     print(f"   📊 Score Forense: {score:.2f} | Falantes: {num_speakers} | Overlap: {overlap_ratio:.1%}")
                     
                     # Armazena metadados
@@ -267,14 +419,35 @@ Responda APENAS em JSON válido:
                         if "RAG HIT" in detalhes_upper or "RAG SEMANTIC MATCH" in detalhes_upper:
                              print(f"   🚫 RAG HIT cancelado pelo Forense.")
                              result["classificacao"] = "INCERTO (RAG VETADO)"
-                    
-                    elif score >= 0.3:
-                         result["detalhes"] += " [Confirmado Robô pelo Forense]"
-                         # Se o sistema achou que era "MUDO", mas a física detectou música/ruído sintético
-                         if "MUDO" in result.get("classificacao", "").upper() or result.get("classificacao") == "FALHA DE SINAL / REJEIÇÃO":
-                             print(f"   ⚠️ CORREÇÃO FORENSE: '{result.get('classificacao')}' alterado para MÁQUINA por evidência física (Score: {score:.2f}).")
+                    elif score >= 0.4:
+                         # ──────────────────────────────────────────────────────────────────
+                         # VETO DE MÁQUINA INTELIGENTE (v4.3)
+                         # Distingue silêncio digital (máquina) de ruído de presença humana:
+                         #   RMS < 0.01  → silêncio absoluto/digital → URA aguardando DTMF → MÁQUINA
+                         #   RMS 0.01-0.05 → ruído ambiente (respiração, AC) → humano quieto → CLIENTE MUDO
+                         # Só aplica a distinção se: base era CLIENTE MUDO + sem transcrição.
+                         # Se tiver voz transcrita, ignora (o forense tem autoridade plena).
+                         # ──────────────────────────────────────────────────────────────────
+                         rms_val = result.get("rms", 0.0)
+                         base_class = result.get("classificacao", "").upper()
+                         has_voice = bool(result.get("transcricao", "").strip())
+                         is_ambient_human_silence = (
+                             "CLIENTE MUDO" in base_class
+                             and 0.01 <= rms_val < 0.05
+                             and not has_voice
+                         )
+
+                         if is_ambient_human_silence:
+                             # Ruído de presença humana: forense não tem autoridade para vetar → CLIENTE MUDO preservado
+                             print(f"   ⚠️ FORENSE: Score {score:.2f} suspeita máquina, mas RMS {rms_val:.5f} indica presença humana (ruído ambiente) → CLIENTE MUDO preservado.")
+                             result["detalhes"] += f" [Forense abstém: RMS ambiente ({rms_val:.5f}) indica presença humana, não silêncio digital]"
+                         else:
+                             # Silêncio absoluto (< 0.01) OU tem voz → forense tem autoridade plena
+                             print(f"   🤖 FORENSE VETOU HUMANO! Confirmado ROBÔ (Score {score:.2f}). Bypass LLM.")
                              result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
-                             result["detalhes"] += " [Correção: Mudo Longo retificado por Física Espectral]"
+                             result["detalhes"] += f" [VETO FORENSE: Máquina Confirmada (Score {score:.2f})]"
+                             result["force_llm"] = False
+                             should_skip = True
 
                 except Exception as e:
                     print(f"   ⚠️ Erro na análise forense: {e}")
@@ -297,7 +470,7 @@ Responda APENAS em JSON válido:
             "PADRAO CONHECIDO",
             "CLIENTE MUDO",
             "FALHA DE SINAL",
-            "LINHA PRESA",
+            "LIGAÇÃO MUDA",
             "DELAY"
         ]
         
@@ -351,24 +524,16 @@ Responda APENAS em JSON válido:
              result["detalhes"] += " [Auto-Correction: URA 'Disser seu nome' conhecida]"
              return self.normalize_result(result)
 
-        # Regra de Segurança para Áudios Longos com Textos Minúsculos ou Vazios (URA Silenciosa)
-        # Exemplo resolvido: 25s de áudio onde a transcrição foi apenas "números" (OWhisper alucinou ou perdeu o áudio real)
-        texto_limpo = result.get('transcricao', '').strip()
-        if duration >= 15.0 and len(texto_limpo.split()) <= 2 and not forensic_veto:
-             print(f"   ⚠️ CORREÇÃO TEMPORAL: Áudio longo ({duration:.1f}s) com apenas {len(texto_limpo.split())} palavra(s). Forçando MÁQUINA.")
-             result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
-             result["detalhes"] += " [Auto-Correction: URA Silenciosa / Retenção Longa ignorada por falha de voz]"
-             return self.normalize_result(result)
-
         # Regra solicitada: "beleza" -> MÁQUINA
         # Geralmente é um bot que fala "Beleza" e desliga ou espera interação.
-        # Para evitar falsos positivos em diálogos reais ("Tudo beleza?"),
-        # vamos restringir a frases curtas ou exatas.
-        clean_text = transcricao_lower.replace(".", "").replace(",", "").replace("!", "").strip()
-        if (clean_text == "beleza" or clean_text == "beleza hoje" or clean_text == "beleza pura") and not forensic_veto:
-             print(f"   ⚠️ CORREÇÃO: Padrão 'Beleza' detectado. Forçando MÁQUINA.")
+        clean_text = transcricao_lower.replace(".", "").replace(",", "").replace("!", "").replace("?", "").strip()
+        
+        machine_hallucinations = ["beleza", "beleza hoje", "beleza pura"]
+        
+        if clean_text in machine_hallucinations and not forensic_veto:
+             print(f"   ⚠️ CORREÇÃO: Alucinação/Bot '{clean_text}' detectado. Forçando MÁQUINA.")
              result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
-             result["detalhes"] += " [Auto-Correction: Bot 'Beleza' identificado]"
+             result["detalhes"] += f" [Auto-Correction: Padrão '{clean_text}' conhecido]"
              return self.normalize_result(result)
 
 
@@ -383,12 +548,12 @@ Responda APENAS em JSON válido:
             # Não define método aqui pois vai para LLM
             print(f"   🔍 RAG Near-Miss detectado - FORÇANDO análise via LLM")
         
-        # LÓGICA SOLICITADA: Se for HUMANO, força LLM para garantir
-        if "HUMANO" in classification_upper:
-            print(f"   🛡️ HUMANO detectado - FORÇANDO verificação via LLM (Double Check)")
+        # LÓGICA SOLICITADA: Se for HUMANO, força LLM para garantir (Double Check)
+        # MAS, se o forense já vetou como MÁQUINA absoluta, NÃO reavaliamos para evitar que o LLM estrague.
+        if "HUMANO" in classification_upper and not (result.get("forensic_score", 0) >= 0.4):
+            print(f"   🛡️ HUMANO detectado (Sem Veto Máquina) - FORÇANDO verificação via LLM (Double Check)")
             result["force_llm"] = True
             should_skip = False
-        
         
         # NOVO: Verifica se há flag force_llm (edge cases que DEVEM passar pelo LLM)
         force_llm = result.get("force_llm", False)
@@ -466,8 +631,11 @@ Responda APENAS em JSON válido:
             print(f"   🔥 force_llm=True detectado - FORÇANDO análise LLM mesmo com classificação prévia")
 
 
-        # Se temos texto e o modo inteligente está ativo, refinamos a classificação
-        if self.llm_enabled and result["transcricao"]:
+        # Se temos texto OU temos um veto forense humano claro (mesmo sem texto do VAD), o LLM deve agir
+        f_score = result.get("forensic_score", 1.0)
+        has_human_physics = f_score <= -0.15 and result.get("num_speakers", 0) > 0
+        
+        if self.llm_enabled and (result["transcricao"] or has_human_physics or force_llm):
             print(f"   🤖 Enviando para IA analisar contexto...")
                 
             # Usa campos explícitos (sem parsing de string)
@@ -477,13 +645,16 @@ Responda APENAS em JSON válido:
 
             # Reconstrói contexto forense se disponível
             forensic_context = None
-            if "forensic_score" in result:
+            if "forensic_score" in result or "spectral_machine_prob" in result:
                 forensic_context = {
                     "score": result.get("forensic_score"),
-                    "verdict": "HUMANO/INCERTO" if result.get("forensic_score") <= -0.15 else "ROBÔ",
+                    "verdict": "HUMANO/INCERTO" if (result.get("forensic_score") or 1) <= -0.15 else "ROBÔ",
                     "num_speakers": result.get("num_speakers", 0),
                     "overlap_ratio": result.get("overlap_ratio", 0),
-                    "spectral_verdict": result.get("forensic_details", "N/A")
+                    "spectral_verdict": result.get("forensic_details", "N/A"),
+                    # NOVO: espectral de chamadas curtas
+                    "spectral_machine_prob": result.get("spectral_machine_prob"),
+                    "spectral_warning": result.get("spectral_machine_prob", 0) >= 0.5
                 }
 
             # Chama LLM com contexto completo
@@ -517,15 +688,47 @@ Responda APENAS em JSON válido:
                     # 4.3 Pós-processamento Inteligente (Resgate de Limbo)
                     cat_ia = final_result.get("categoria", "OUTRO")
                     
+                    # Garantia Absolute Pós-LLM: Se o Forense disse que é Robô (score altíssimo acústico),
+                    # jamais podemos confiar no LLM se ele insistir em HUMANO só porque o texto era bonito.
+                    if cat_ia == "HUMANO" or "HUMANO" in cat_ia:
+                        f_score = result.get("forensic_score", 0.0)
+                        if f_score >= 0.35:
+                            print(f"   🛑 CORREÇÃO PÓS-IA: LLM votou HUMANO, mas o áudio é fisicamente SINTÉTICO (Score {f_score:.2f}). Revertendo para MÁQUINA.")
+                            final_result["categoria"] = "ATENDIMENTO DE MÁQUINA"
+                            final_result["razao"] = f"LLM disse Humano, mas VETO FORENSE prevalece (Score {f_score:.2f} > 0.35 indica robô/URA). " + final_result.get("razao", "")
+
                     # Se a IA disse "OUTRO" (ou seja, não entendeu nada), tentamos salvar com regras de sinal
                     if cat_ia == "OUTRO":
                         # Usa campo explícito (sem parsing)
                         dur_val = result.get("duracao", 0.0)
 
-                        # Regra 1: Silêncio Longo (>15s) classificado como OUTRO -> LINHA PRESA
-                        if dur_val > 15.0:
-                            final_result["categoria"] = "LINHA PRESA / PROBLEMA TÉCNICO"
+                        # PRIORIDADE: Verifica se há sinais de HUMANO (transcrição + diarização)
+                        # Sem verificação por diarização, uma URA longa seria classificada como humano.
+                        palavras_transcricao = len(result.get("transcricao", "").split())
+                        trocas = result.get("trocas_turno", 0)
+                        num_speakers = result.get("num_speakers", 0)
+                        transcricao_lower = result.get("transcricao", "").lower()
+
+                        # Palavras que URA raramente usa, mas humano usa em conversação real
+                        keywords_humano = [
+                            "pode falar", "quem fala", "com quem fala", "tô aqui", "to aqui",
+                            "sim senhor", "sim senhora", "vou pagar", "já paguei", "não consigo",
+                            "me chama", "qual é", "é o rafael", "tudo bem", "obrigado",
+                            "pode sim", "tá bom", "ta bom", "tá certo", "ta certo"
+                        ]
+                        tem_conversa_humana = any(k in transcricao_lower for k in keywords_humano)
+
+                        # Condição: transcrição longa E (diálogo real OU palavras humanas OU múltiplos falantes)
+                        if palavras_transcricao > 8 and (trocas > 0 or num_speakers >= 2 or tem_conversa_humana):
+                            final_result["categoria"] = "ATENDIMENTO HUMANO"
+                            final_result["razao"] += f" [Auto-Correction: Transcrição ({palavras_transcricao}p) + sinais humanos (trocas:{trocas}, falantes:{num_speakers}) — LLM indisponível]"
+                            print(f"   🛡️ CORREÇÃO: LLM retornou OUTRO mas sinais apontam HUMANO → ATENDIMENTO HUMANO")
+
+                        # Regra 2: Silêncio Longo (>15s) e sem transcrição → LIGAÇÃO MUDA
+                        elif dur_val > 15.0:
+                            final_result["categoria"] = "LIGAÇÃO MUDA"
                             final_result["razao"] += " [Auto-Correction: Duração longa sem fala inteligível]"
+
                         
                         # Regra 2: Beep Fraco (se detectado no base, mas descartado antes) -> MÁQUINA
                         # Recupera se houve beep fraco nos detalhes originais
@@ -539,7 +742,7 @@ Responda APENAS em JSON válido:
                     
                     # CORREÇÃO DA COLUNA METODO:
                     # Se usar Groq First, marca Groq. Se não, marca Gemini/IA Genérica.
-                    provider_name = "Groq (Llama 3)" if (self.use_groq_first and self.groq_api_key) else "Gemini Flash"
+                    provider_name = "Groq (Llama 3)" if (self.use_groq_first and self.groq_api_key) else "Gemini 2.5 Flash"
                     result["metodo"] = f"Inteligência Artificial ({provider_name})"
                     
                     # Normaliza para os 5 padrões canônicos
@@ -547,7 +750,25 @@ Responda APENAS em JSON válido:
                 except:
                     result["detalhes"] = f"IA Raw: {llm_analysis}"
                     return self.normalize_result(result)
-        
+        # ==========================================================
+        # 5. AUTO-FALLBACK FINAL (VAD Limbo Bypass)
+        # ==========================================================
+        # Se o áudio passou por CLASSIFIER.PY como DESCONHECIDO e 
+        # o LLM ignorou a chamada porque a transcrição estava vazia e 
+        # a forense disse que não haviam falantes (score ruim).
+        if result.get("classificacao") == "DESCONHECIDO" and not result.get("transcricao"):
+            dur_val = result.get("duracao", 0.0)
+            if dur_val <= 2.9:
+                result["classificacao"] = "FALHA DE SINAL / REJEIÇÃO"
+            elif 2.9 < dur_val < 9.0:
+                result["classificacao"] = "CLIENTE MUDO"
+            else:
+                result["classificacao"] = "LIGAÇÃO MUDA"
+            
+            result["detalhes"] = f"[Auto-Fallback VAD: Ruído de Fundo sem fala útil detectada] - Dur: {dur_val:.1f}s"
+            result["metodo"] = "Heurística (LLM Bypass)"
+            print(f"   🛡️ FALLBACK FINAL: Classificador retificou DESCONHECIDO (sem fala) para {result['classificacao']}")
+
         return self.normalize_result(result)
 
     def call_groq_fallback(self, prompt):

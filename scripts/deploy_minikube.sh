@@ -36,15 +36,20 @@ fi
 
 # Checar se Minikube já está rodando
 if ! minikube status | grep -q "host: Running"; then
-    echo "⚙️  Ligando Turbinas: Subindo Minikube com 12 CPUs e 17GB de RAM..."
-    minikube start --memory=17000 --cpus=12 --disk-size=40g --driver=docker
+    echo "⚙️  Ligando Turbinas: Subindo Minikube com 7 CPUs e 20GB de RAM..."
+    minikube start --memory=20000 --cpus=7 --disk-size=60g --driver=docker
 fi
 
 echo "🔌 Ativando Roteamento (Ingress & Metrics)..."
 minikube addons enable ingress
 minikube addons enable metrics-server
 
-# 4. Build de Imagens Docker Nativas do Cluster
+# 4. Sincroniza src/ → gpu_worker/src/ (garante que ambos estejam idênticos)
+echo "🔁 Sincronizando src/ → plataforma_api/gpu_worker/src/..."
+rsync -a --checksum src/ plataforma_api/gpu_worker/src/
+echo "   ✅ Código fonte sincronizado."
+
+# 5. Build de Imagens Docker Nativas do Cluster
 echo "🐳 Redirecionando contexto Docker para dentro do Minikube..."
 eval $(minikube docker-env)
 
