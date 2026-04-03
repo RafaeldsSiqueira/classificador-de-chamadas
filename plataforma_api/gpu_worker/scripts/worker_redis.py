@@ -64,7 +64,7 @@ def main():
     try:
         # Usa variáveis de ambiente para configurar
         model_size = os.getenv("WHISPER_MODEL", "large-v3-turbo")
-        classifier = SmartCallClassifier(model_size=model_size, use_groq_first=True)
+        classifier = SmartCallClassifier(model_size=model_size, use_groq_first=False)
         logging.info(f"✅ Classificador pronto (Modelo: {model_size})")
     except Exception as e:
         logging.critical(f"❌ Erro fatal ao carregar classificador: {e}")

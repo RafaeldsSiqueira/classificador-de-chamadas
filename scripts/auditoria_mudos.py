@@ -75,5 +75,16 @@ def auditar_mudos(csv_path):
         print(f"{filename[:28]:<30} | {rms:.6f} | {full_text[:38]:<40} | {str(is_hallucination):<15} | {msg_motivo}")
 
 if __name__ == "__main__":
-    csv_file = "relatorios/resultado_lote_20260207_175708.csv"
+    import sys
+    
+    if len(sys.argv) > 1:
+        csv_file = sys.argv[1]
+    else:
+        csv_file = "relatorios/resultado_lote_20260207_175708.csv"
+        
+    if not os.path.exists(csv_file):
+        print(f"Erro: O arquivo '{csv_file}' não foi encontrado.")
+        print("Uso: python scripts/auditoria_mudos.py <caminho_para_o_csv>")
+        sys.exit(1)
+        
     auditar_mudos(csv_file)

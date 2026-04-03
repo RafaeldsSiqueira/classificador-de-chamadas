@@ -644,35 +644,27 @@ def show_audit():
         for c in calls:
             cat = c.get('cat', 'DESCONHECIDO')
             icon = "🤖" if "MÁQUINA" in cat else "👤" if "HUMANO" in cat else "😶" if "MUDO" in cat else "📚" if "PADRÃO" in cat else "❓"
+            
+            # Corta nomes muito longos mas anexa os ultimos 4 digitos do ID para garantir unicidade na lista
             short_name = c.get('filename', c.get('id', 'N/A'))
             if '_' in short_name and len(short_name) > 36:
                 short_name = short_name[37:]
-            label = f"{icon} {short_name[:50]} | {cat} • {c.get('dur', 'N/A')}"
+                
+            caller_id = c.get('id', '')[-4:]
+            label = f"{icon} {short_name[:40]} | {cat} • {c.get('dur', 'N/A')} [{caller_id}]"
+            
             call_map[label] = c
             options.append(label)
 
-        # Preserva a seleção anterior no selectbox
-        current_label = None
-        if 'active_call' in st.session_state:
-            active = st.session_state['active_call']
-            active_fn = active.get('filename', active.get('id', ''))
-            if '_' in active_fn and len(active_fn) > 36:
-                active_fn = active_fn[37:]
-            active_cat = active.get('cat', '')
-            active_dur = active.get('dur', '')
-            active_icon = "🤖" if "MÁQUINA" in active_cat else "👤" if "HUMANO" in active_cat else "😶" if "MUDO" in active_cat else "📚" if "PADRÃO" in active_cat else "❓"
-            current_label = f"{active_icon} {active_fn[:50]} | {active_cat} • {active_dur}"
-
-        default_idx = options.index(current_label) if current_label in options else 0
-
+        # O Streamlit guarda o estado magicamente via 'key=', não precisamos bater cabeça calculando índice forçado (que trava a UI)
         selected_label = st.selectbox(
             "", 
             options, 
-            index=default_idx, 
+            key="audit_selectbox",
             label_visibility="collapsed"
         )
         
-        # Atualiza a chamada selecionada em tempo real (Sem callbacks que "congelam" estados)
+        # Atualiza a chamada selecionada
         if selected_label and selected_label != "— Selecione uma chamada —":
             st.session_state['active_call'] = call_map[selected_label]
         else:
@@ -768,9 +760,11 @@ def show_audit():
         """
         st.markdown(transcript_box, unsafe_allow_html=True)
         
-        # JSON Toggler
+        # JSON Toggler (Sem nome dinâmico para não quebrar o Virtual DOM do React do Streamlit)
         with st.expander("🔍 Metadados Técnicos (JSON)"):
-            st.json(c)
+            import json
+            # st.code renderizando uma string recém-criada garante que o cache do painel ignore e atualize 100% das vezes sem quebrar
+            st.code(json.dumps(c, ensure_ascii=False, indent=4), language="json")
             
     else:
         st.info("👈 Selecione uma chamada na lista para auditar.")

@@ -29,7 +29,7 @@ metadata:
     app: classificador-worker
     component: whisper-processor
 spec:
-  replicas: 2        # Começa com 2 para processamento mais rápido (alinha com o HPA minReplicas: 2)
+  replicas: 3        # Começa com 3 para máxima utilização de RAM e paralelismo
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -73,20 +73,20 @@ spec:
                   name: app-secrets
                   key: hf-token
             - name: OMP_NUM_THREADS
-              value: "6"
+              value: "4"
             - name: MKL_NUM_THREADS
-              value: "6"
+              value: "4"
             - name: TORCH_NUM_THREADS
-              value: "6"
+              value: "4"
             - name: NUMBA_NUM_THREADS
-              value: "6"
+              value: "4"
           resources:
             requests:
-              memory: "3584Mi" # Base mantida em ~3.5GB para agendamento rápido
-              cpu: "2500m"
+              memory: "3072Mi" # 3GB iniciais
+              cpu: "1500m"
             limits:
-              memory: "6656Mi" # MÁXIMO ABSOLUTO SEGURO: 6.5GB por Worker (13GB total) para caber nos 17GB da VM sem derrubar o Kernel
-              cpu: "6000m"
+              memory: "5120Mi" # Limite 5GB por pod. 3x5=15GB (Garante RAM p/ OS na VM 17)
+              cpu: "4000m"      # 4 Cores por Worker. 3x4=12 CPUs (Garante não travar o cluster)
               # nvidia.com/gpu: "1" # <--- DESCOMENTE AQUI PARA USAR GPU NVIDIA EM MAQUINAS FUTURAS
           volumeMounts:
             - name: uploads-storage

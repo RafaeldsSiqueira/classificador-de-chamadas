@@ -32,7 +32,7 @@ def init_worker(model_size, api_key=None):
         
         # Passa a API Key para o worker ter acesso ao LLM
         # ATENÇÃO: use_groq_first=True define Groq como padrão para classificação (Speed/Reliability)
-        classifier = SmartCallClassifier(model_size=model_size, api_key=api_key, use_groq_first=True)
+        classifier = SmartCallClassifier(model_size=model_size, api_key=api_key, use_groq_first=False)
     except Exception as e:
         print(f"❌ Erro ao inicializar worker {os.getpid()}: {e}")
 

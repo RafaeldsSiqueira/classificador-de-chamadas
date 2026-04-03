@@ -35,7 +35,7 @@ except ImportError:
 load_dotenv()
 
 class SmartCallClassifier(CallClassifier):
-    def __init__(self, api_key=None, model_size="large-v3-turbo", device="cpu", compute_type="int8", use_groq_first=True):
+    def __init__(self, api_key=None, model_size="large-v3-turbo", device="cpu", compute_type="int8", use_groq_first=False):
         # Inicializa o classificador original (carrega Whisper, etc)
         super().__init__(model_size, device, compute_type)
         
@@ -54,7 +54,7 @@ class SmartCallClassifier(CallClassifier):
             # Se não tem Gemini, mas tem Groq, força Groq
             if self.groq_api_key:
                  self.llm_enabled = True
-                 self.use_groq_first = True
+                 self.use_groq_first = False
         else:
             try:
                 # SDK v1+ Client

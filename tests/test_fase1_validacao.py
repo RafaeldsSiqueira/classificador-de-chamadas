@@ -21,7 +21,7 @@ ARQUIVOS_TESTE = {
     ],
     # Voicemail (deve ser MÁQUINA, não mudo!)
     "voicemail_protegido": [
-        "/home/rafael/meu_classificador/relatorios/arquivos_organizados/atendimento_humano/1761822468.47131255.WAV",
+        "/home/rafael/meu_classificador/amostras/gravações/1761822468.47131255.WAV",
     ],
 }
 

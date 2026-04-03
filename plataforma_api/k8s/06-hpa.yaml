@@ -36,8 +36,8 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: classificador-worker     # Aponta para o Worker do Whisper
-  minReplicas: 2                   # PISO: 2 Workers cravados. Resposta instantânea e ideal para sua CPU 
-  maxReplicas: 2                   # TETO: 2 Workers. LIMITADO assim pois 3 workers exigiriam 18 cores (Você tem 14).
+  minReplicas: 2                   # PISO: 2 Workers ociosos agindo imediatamente.
+  maxReplicas: 3                   # TETO: 3 Workers permitindo processamento em massa quando a fila subir!
   metrics:
     # Escala quando CPU média dos Workers passar de 70%
     # NOTA: Memória removida como métrica — o Whisper Large usa ~4GB após carregar
@@ -48,7 +48,7 @@ spec:
         name: cpu
         target:
           type: Utilization
-          averageUtilization: 70   # 70% de CPU = Worker ocupado = hora de escalar
+          averageUtilization: 60   # 60% de CPU = Geração de modelo ativada = Hora de escalar para o 3º Worker
 
 ---
 # ==============================================================================

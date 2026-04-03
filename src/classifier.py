@@ -87,6 +87,9 @@ class CallClassifier:
             # Validação (05/02/2026): Pedido do usuário
             "tchau, tchau.  tchau...",
             "tchau, tchau.",
+            # Validação (01/04/2026): Alucinação de loop em silêncio/ruído
+            "e aí",                            # Repete 5-10x em áudios mudos (2 palavras = seguro)
+            # NÃO adicionar "alô" aqui — é palavra real de atendimento humano!
         ]
         
         # Os 22 padrões legados foram migrados e incorporados aos 84 padrões do RAG.
@@ -150,19 +153,30 @@ class CallClassifier:
         # Normaliza pontuação básica e ELLIPSIS
         import re
         text_clean = re.sub(r'[.,!?…]', '', text_lower).strip()
+        text_normalized_spaces = re.sub(r'\s+', ' ', text_clean)
+        words = text_normalized_spaces.split()
         
         # Check direto
         if text_clean in exact_hallucinations:
             return True
             
         # Verifica combinações curtas (ex: "Obrigado. Tchau.")
-        if len(text_clean.split()) <= 4:  # Aumentado para 4 palavras para pegar 'tchau tchau tchau'
+        if len(words) <= 4:
              for h in exact_hallucinations:
                  if h == text_clean: # Match exato da frase limpa
                      return True
-                 if len(h.split()) == 1 and h in text_clean.split(): # Palavra isolada na frase curta
-                      # Ex: 'tchau' in ['tchau', 'tchau']
+                 if len(h.split()) == 1 and h in words: # Palavra isolada na frase curta
                       return True
+                      
+        # FILTRO DE REPETIÇÃO: Alucinações que se repetem ("e aí e aí e aí")
+        if len(words) >= 3:
+            for h in exact_hallucinations:
+                if 1 <= len(h.split()) <= 3:
+                    # Verifica se a string limpa é APENAS composta pela repetição sequencial de 'h'
+                    parts = text_normalized_spaces.split(h)
+                    is_pure_repetition = all(p.strip() == '' for p in parts)
+                    if is_pure_repetition and text_normalized_spaces != "":
+                        return True
         
         # Verifica se o texto original (lower) é exatamente igual a algum padrão complexo
         for h in self.hallucinations:
@@ -452,7 +466,7 @@ class CallClassifier:
             compression_ratio_threshold=2.4,
             log_prob_threshold=-1.0,
             vad_filter=use_vad,
-            vad_parameters=dict(min_silence_duration_ms=500) if use_vad else None
+            vad_parameters=dict(min_silence_duration_ms=3000, speech_pad_ms=400) if use_vad else None
         )
         text = " ".join([s.text for s in segments]).strip().lower()
         
@@ -718,8 +732,11 @@ class CallClassifier:
             
             # Detecta frases muito curtas em áudio com RMS baixo (provável alucinação)
             # Ex: "graças a deus" em áudio de 2.6s com RMS 0.01
-            # MAS: Não filtrar se contém keywords de voicemail
-            if rms_val < 0.02 and len(text.split()) <= 4 and duration < 5.0 and not is_voicemail:
+            # MAS v3.4: Só descarta se NÃO tem match RAG forte (score < 0.6)
+            # Isso protege voicemails com transcrições curtas mas identificados pelo RAG
+            rag_score = result.get("rag_score", 0.0)
+            has_strong_rag = rag_score >= 0.6
+            if rms_val < 0.02 and len(text.split()) <= 4 and duration < 5.0 and not is_voicemail and not has_strong_rag:
                 frases_suspeitas = ["graças a deus", "amém", "obrigado", "tchau", "ok"]
                 if any(frase in text_lower for frase in frases_suspeitas):
                     print(f"   ⚠️  Alucinação suspeita: frase curta '{text}' com RMS baixo ({rms_val:.4f})")
@@ -1082,8 +1099,15 @@ class CallClassifier:
                      str(result.get("classificacao", "")).startswith("IA:") or 
                      "VETO" in str(result.get("detalhes", "")).upper() or
                      "RESGATE LOW RMS" in str(result.get("metodo", "")).upper())
-        
+        # Trata transcrição vazia para o CSV não ficar com buracos
+        transc_vazia = not result.get("transcricao", "").strip() or result.get("transcricao", "") == "Sem transcrição."
+
         if is_from_ia:
+            if transc_vazia:
+                if result.get("is_beep"):
+                    result["transcricao"] = "[Beep detectado - Sem fala]"
+                else:
+                    result["transcricao"] = "[Sem fala capturada pelo VAD]"
             return result
         # Detectar tipo de beep (toque vs caixa‑postal)
         if result.get("is_beep"):
@@ -1117,6 +1141,8 @@ class CallClassifier:
             result["rms"] = result.get("rms")
             result["silence_duration"] = result.get("silence_duration")
             result["beep_type"] = result.get("beep_type")
+            if transc_vazia:
+                result["transcricao"] = "[Silêncio/Ruído sem fala capturada]"
             return result
 
         # Cliente Mudo: silêncio ativo com energia mínima e duração
@@ -1140,13 +1166,14 @@ class CallClassifier:
                 result["rms"] = rms_val
                 result["silence_duration"] = sil_val
                 result["beep_type"] = result.get("beep_type")
+                if transc_vazia:
+                    result["transcricao"] = "[Mudo/Espera sem fala humana]"
                 return result
 
         # ─────────────────────────────────────────────────────────────
         # 2️⃣ REGRA DE BEEP  (após mute)
         # ─────────────────────────────────────────────────────────────
         if result.get("is_beep"):
-            transc_vazia = not result.get("transcricao", "").strip() or result.get("transcricao", "") == "Sem transcrição."
             # Beep de caixa-postal com texto → máquina
             if result.get("beep_type") == "CAIXA" and not transc_vazia:
                 result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
@@ -1246,6 +1273,9 @@ class CallClassifier:
                      result["metodo"] = "Heurística"
                      result["origem_conhecida"] = False
                      result["candidato_rag"] = True
+
+        if transc_vazia and "MAQUINA" in result.get("classificacao", ""):
+            result["transcricao"] = "[Atendimento de máquina sem fala detectada/Beep]"
 
         return result
 
