@@ -1323,7 +1323,7 @@ def show_reports():
                     import subprocess
                     try:
                         result = subprocess.run(
-                            ["python3", "/app/frontend/generate_report.py", csv_path],
+                            ["python3", "/app/generate_report.py", csv_path],
                             capture_output=True, text=True, check=True
                         )
                         st.success("✅ Excel gerado com sucesso!")
