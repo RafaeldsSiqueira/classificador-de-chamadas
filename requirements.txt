@@ -14,10 +14,11 @@ requests==2.32.5
 python-dotenv==1.2.1
 pydantic==2.12.4
 sentence-transformers==5.2.2
+# paraphrase-multilingual-MiniLM-L12-v2 baixado automaticamente pelo rag_search.py
 groq==1.0.0
 tenacity==9.1.4
-torch==2.1.2
-torchaudio==2.1.2
+torch>=2.1.2
+torchaudio>=2.1.2
 pyannote.audio==4.0.4
 chromadb>=1.0.0
 tabulate

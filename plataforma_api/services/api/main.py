@@ -821,3 +821,263 @@ async def clean_rag(files: list[UploadFile] = File(...)):
         return {"status": "success", "message": f"{len(exilados)} arquivos banidos para a quarentena com sucesso!", "logs": log_msg, "exilados": exilados, "nao_encontrados": nao_encontrados}
     except Exception as e:
         return {"status": "error", "message": str(e)}
+
+
+# ==============================================================================
+# NOVOS ENDPOINTS RAG — v4.2 (Padrões, Sandbox, Reset, Cache)
+# ==============================================================================
+
+@app.get("/v1/admin/rag/patterns", tags=["Admin"],
+         summary="Listar Padrões Ativos no ChromaDB",
+         description="Retorna todos os padrões vetorizados, agrupados por nome de padrão com contagem de chunks.")
+def list_rag_patterns():
+    import sys
+    sys.path.append("/app/src")
+    try:
+        from rag_search import RagSearchEngine, CHROMA_DB_PATH, COLLECTION_NAME
+
+        rag = RagSearchEngine()
+
+        if rag._use_fallback:
+            # JSON legado
+            patterns = [
+                {
+                    "padrao": item.get("padrao", "sem_nome"),
+                    "categoria": item.get("classificacao", ""),
+                    "origem": item.get("origem", "json_legado"),
+                    "vetores": 1,
+                }
+                for item in rag._fallback_kb
+            ]
+            return {"patterns": patterns, "total": len(patterns), "backend": "json_legado"}
+
+        # ChromaDB — agrupa chunks pelo nome do padrão
+        results = rag.collection.get(include=["metadatas"])
+        patterns_map: dict = {}
+        for meta in results.get("metadatas", []):
+            padrao = meta.get("padrao", "sem_nome")
+            if padrao not in patterns_map:
+                patterns_map[padrao] = {
+                    "padrao": padrao,
+                    "categoria": meta.get("classificacao", ""),
+                    "origem": meta.get("origem", ""),
+                    "vetores": 0,
+                }
+            patterns_map[padrao]["vetores"] += 1
+
+        patterns = sorted(patterns_map.values(), key=lambda x: x["vetores"], reverse=True)
+        return {"patterns": patterns, "total": len(patterns), "backend": "chromadb"}
+
+    except Exception as e:
+        return {"status": "error", "message": str(e), "patterns": [], "total": 0}
+
+
+class TestSearchRequest(BaseModel):
+    text: str
+    threshold: float = 0.82
+    n_results: int = 3
+
+
+@app.post("/v1/admin/rag/test_search", tags=["Admin"],
+          summary="Testar Busca Semântica (Sandbox)",
+          description="Cola uma transcrição e vê quais padrões são ativados com seus scores de similaridade.")
+def test_rag_search(body: TestSearchRequest):
+    import sys
+    sys.path.append("/app/src")
+    try:
+        from rag_search import RagSearchEngine
+
+        rag = RagSearchEngine()
+        matches = []
+        best_score = 0.0
+
+        if not rag._use_fallback and rag.collection is not None and rag.collection.count() > 0:
+            # Busca direta no ChromaDB para obter múltiplos resultados
+            query_vec = rag.get_embedding(body.text)
+            if query_vec:
+                n = min(body.n_results, rag.collection.count())
+                results = rag.collection.query(
+                    query_embeddings=[query_vec],
+                    n_results=n,
+                    include=["documents", "metadatas", "distances"],
+                )
+                if results["ids"] and results["ids"][0]:
+                    for i in range(len(results["ids"][0])):
+                        distance = results["distances"][0][i]
+                        score = float(1.0 - distance / 2.0)
+                        if score > best_score:
+                            best_score = score
+                        meta = results["metadatas"][0][i]
+                        matches.append({
+                            "padrao": meta.get("padrao", ""),
+                            "classificacao": meta.get("classificacao", ""),
+                            "score": round(score, 4),
+                            "texto_chunk": results["documents"][0][i][:300],
+                        })
+                    # Ordena do maior para o menor score
+                    matches.sort(key=lambda x: x["score"], reverse=True)
+        else:
+            # Fallback JSON: retorna o melhor resultado único
+            match, score = rag.search(body.text, threshold=body.threshold)
+            best_score = score
+            if match:
+                matches.append({
+                    "padrao": match.get("padrao", ""),
+                    "classificacao": match.get("classificacao", ""),
+                    "score": round(score, 4),
+                    "texto_chunk": match.get("texto", "")[:300],
+                })
+
+        return {
+            "matches": matches,
+            "best_score": round(best_score, 4),
+            "threshold": body.threshold,
+            "acima_threshold": [m for m in matches if m["score"] >= body.threshold],
+        }
+
+    except Exception as e:
+        return {"status": "error", "message": str(e), "matches": [], "best_score": 0.0}
+
+
+@app.delete("/v1/admin/rag/reset", tags=["Admin"],
+            summary="Zerar Base Vetorial (IRREVERSÍVEL)",
+            description="Apaga TODOS os vetores do ChromaDB. Use somente quando a base estiver irrecuperável.")
+def reset_rag_base():
+    import sys
+    sys.path.append("/app/src")
+    try:
+        import chromadb
+        from rag_search import CHROMA_DB_PATH, COLLECTION_NAME
+
+        if not os.path.isdir(CHROMA_DB_PATH):
+            return {"status": "error", "message": "ChromaDB não encontrado no caminho configurado."}
+
+        client = chromadb.PersistentClient(path=CHROMA_DB_PATH)
+
+        # Conta quantos vetores existiam antes
+        try:
+            col = client.get_collection(name=COLLECTION_NAME)
+            count_antes = col.count()
+            client.delete_collection(name=COLLECTION_NAME)
+        except Exception:
+            count_antes = 0
+
+        # Recria a coleção vazia com os mesmos parâmetros HNSW
+        client.get_or_create_collection(
+            name=COLLECTION_NAME,
+            metadata={"hnsw:space": "cosine", "hnsw:construction_ef": 200, "hnsw:M": 32},
+        )
+
+        return {
+            "status": "success",
+            "message": f"Base zerada com sucesso. {count_antes} vetores removidos. Execute a Reconstrução Completa para recriar.",
+        }
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+@app.get("/v1/admin/rag/cache_stats", tags=["Admin"],
+         summary="Estatísticas do Cache LRU (Embeddings + Buscas)",
+         description="Retorna hit rate, tamanho e TTL dos caches em memória do motor RAG.")
+def get_rag_cache_stats():
+    import sys
+    sys.path.append("/app/src")
+    try:
+        from rag_search import _embedding_cache, _query_cache
+
+        emb = _embedding_cache.stats()
+        qry = _query_cache.stats()
+
+        total_hits = emb["hits"] + qry["hits"]
+        total_misses = emb["misses"] + qry["misses"]
+        total = total_hits + total_misses
+        taxa = round((total_hits / total * 100), 1) if total > 0 else 0.0
+
+        return {
+            "hits": total_hits,
+            "misses": total_misses,
+            "taxa_hit_%": taxa,
+            "cache_embeddings": {
+                "tamanho": emb["cached_items"],
+                "capacidade": emb["max_size"],
+                "ttl_s": emb["ttl_seconds"],
+                "hits": emb["hits"],
+                "misses": emb["misses"],
+                "hit_rate_pct": emb["hit_rate_pct"],
+            },
+            "cache_buscas": {
+                "tamanho": qry["cached_items"],
+                "capacidade": qry["max_size"],
+                "ttl_s": qry["ttl_seconds"],
+                "hits": qry["hits"],
+                "misses": qry["misses"],
+                "hit_rate_pct": qry["hit_rate_pct"],
+            },
+        }
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+@app.delete("/v1/admin/rag/pattern/{nome_padrao}", tags=["Admin"],
+            summary="Excluir Padrão Específico do ChromaDB",
+            description="""
+Remove **todos os vetores** de um padrão específico pelo nome, sem afetar os demais padrões.
+Ideal para remover um padrão problemático sem precisar reconstruir a base inteira.
+
+**Após excluir:** o padrão some imediatamente das buscas (sem necessidade de rebuild).
+Para excluir também os arquivos físicos, use a **Higienização** em seguida.
+""")
+def delete_rag_pattern(nome_padrao: str):
+    import sys
+    sys.path.append("/app/src")
+    try:
+        from rag_search import RagSearchEngine, _query_cache
+
+        rag = RagSearchEngine()
+
+        if rag._use_fallback or rag.collection is None:
+            return {"status": "error", "message": "Operação disponível apenas no modo ChromaDB."}
+
+        # Busca todos os IDs de vetores que pertencem a este padrão
+        results = rag.collection.get(
+            where={"padrao": nome_padrao},
+            include=["metadatas"],
+        )
+
+        ids_para_remover = results.get("ids", [])
+
+        if not ids_para_remover:
+            return {
+                "status": "error",
+                "message": f"Padrão '{nome_padrao}' não encontrado no ChromaDB. Verifique o nome exato na lista de Padrões Ativos.",
+            }
+
+        rag.collection.delete(ids=ids_para_remover)
+
+        # Invalida o cache de queries para que buscas seguintes não retornem o padrão removido
+        _query_cache.clear()
+
+        return {
+            "status": "success",
+            "message": f"Padrão '{nome_padrao}' removido com sucesso. {len(ids_para_remover)} vetores excluídos.",
+            "vetores_removidos": len(ids_para_remover),
+        }
+
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+
+@app.post("/v1/admin/rag/cache_clear", tags=["Admin"],
+          summary="Limpar Cache LRU do RAG",
+          description="Esvazia os caches de embeddings e buscas sem reiniciar o serviço.")
+def clear_rag_cache():
+    import sys
+    sys.path.append("/app/src")
+    try:
+        from rag_search import _embedding_cache, _query_cache
+
+        _embedding_cache.clear()
+        _query_cache.clear()
+        return {"status": "success", "message": "Cache LRU limpo. Próximas buscas irão diretamente ao ChromaDB."}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}

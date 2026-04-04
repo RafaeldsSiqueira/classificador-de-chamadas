@@ -17,6 +17,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Copia código fonte (Contexto é a Raiz do Projeto ../)
 COPY src/ /app/src/
+COPY scripts/ /app/scripts/
 # Copia o código específico da API (está em plataforma_api/services/api)
 COPY plataforma_api/services/api/ /app/services/api/
 
