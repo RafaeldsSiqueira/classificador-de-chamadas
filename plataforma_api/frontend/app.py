@@ -9,7 +9,7 @@ import glob
 
 # Configuração da Página
 st.set_page_config(
-    page_title="CCT Classificação - TotalIP",
+    page_title="CCT - Call Classification Tool",
     page_icon="🟣",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -168,8 +168,8 @@ st.markdown("""
 st.sidebar.markdown(
     """
     <div style='text-align: center; padding-bottom: 20px;'>
-        <h1 style='color: #FFFFFF; font-family: "Outfit", sans-serif; font-weight: 800; margin-bottom: 0;'>CCT AI</h1>
-        <p style='color: #7000FF; font-family: "JetBrains Mono", monospace; font-size: 11px; margin-top: 5px; text-transform: uppercase; letter-spacing: 2px;'>Forensic Classification</p>
+        <h1 style='color: #FFFFFF; font-family: "Outfit", sans-serif; font-weight: 800; margin-bottom: 0;'>CCT</h1>
+        <p style='color: #7000FF; font-family: "JetBrains Mono", monospace; font-size: 11px; margin-top: 5px; text-transform: uppercase; letter-spacing: 2px;'>Call Classification Tool</p>
     </div>
     """, 
     unsafe_allow_html=True
