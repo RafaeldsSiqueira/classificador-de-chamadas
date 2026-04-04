@@ -9,7 +9,7 @@ import glob
 
 # Configuração da Página
 st.set_page_config(
-    page_title="CCT Classificação - TotalIP",
+    page_title="CCT - Call Classification Tool",
     page_icon="🟣",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -168,8 +168,8 @@ st.markdown("""
 st.sidebar.markdown(
     """
     <div style='text-align: center; padding-bottom: 20px;'>
-        <h1 style='color: #FFFFFF; font-family: "Outfit", sans-serif; font-weight: 800; margin-bottom: 0;'>CCT AI</h1>
-        <p style='color: #7000FF; font-family: "JetBrains Mono", monospace; font-size: 11px; margin-top: 5px; text-transform: uppercase; letter-spacing: 2px;'>Forensic Classification</p>
+        <h1 style='color: #FFFFFF; font-family: "Outfit", sans-serif; font-weight: 800; margin-bottom: 0;'>CCT</h1>
+        <p style='color: #7000FF; font-family: "JetBrains Mono", monospace; font-size: 11px; margin-top: 5px; text-transform: uppercase; letter-spacing: 2px;'>Call Classification Tool</p>
     </div>
     """, 
     unsafe_allow_html=True
@@ -233,28 +233,28 @@ def show_dashboard():
     with col1:
         st.markdown(f"""
         <div class="metric-card">
-            <p style="margin:0; font-family:'JetBrains Mono'; font-size:11px; color:#7000FF; text-transform:uppercase;">Network Total</p>
+            <p style="margin:0; font-family:'JetBrains Mono'; font-size:11px; color:#7000FF; text-transform:uppercase;">Total Processado</p>
             <h1 style="margin:0; font-size:42px;">{total}</h1>
         </div>
         """, unsafe_allow_html=True)
     with col2:
         st.markdown(f"""
         <div class="metric-card" style="border-bottom-color: #00FF41;">
-            <p style="margin:0; font-family:'JetBrains Mono'; font-size:11px; color:#00FF41; text-transform:uppercase;">Human Efficacy</p>
+            <p style="margin:0; font-family:'JetBrains Mono'; font-size:11px; color:#00FF41; text-transform:uppercase;">Eficácia Humana</p>
             <h1 style="margin:0; font-size:42px;">{pct_humano:.1f}%</h1>
         </div>
         """, unsafe_allow_html=True)
     with col3:
         st.markdown(f"""
         <div class="metric-card" style="border-bottom-color: #FF3131;">
-            <p style="margin:0; font-family:'JetBrains Mono'; font-size:11px; color:#FF3131; text-transform:uppercase;">Improductive</p>
+            <p style="margin:0; font-family:'JetBrains Mono'; font-size:11px; color:#FF3131; text-transform:uppercase;">Improdutivos</p>
             <h1 style="margin:0; font-size:42px;">{pct_maquina:.1f}%</h1>
         </div>
         """, unsafe_allow_html=True)
     with col4:
         st.markdown(f"""
         <div class="metric-card" style="border-bottom-color: #FFFFFF;">
-            <p style="margin:0; font-family:'JetBrains Mono'; font-size:11px; color:#B0B0B0; text-transform:uppercase;">Knowledge Base</p>
+            <p style="margin:0; font-family:'JetBrains Mono'; font-size:11px; color:#B0B0B0; text-transform:uppercase;">Base Vetorial (RAG)</p>
             <h1 style="margin:0; font-size:42px;">{total_padroes_usados}</h1>
         </div>
         """, unsafe_allow_html=True)
@@ -770,131 +770,437 @@ def show_audit():
         st.info("👈 Selecione uma chamada na lista para auditar.")
 
 def show_rag_manager():
-    st.title("🧠 Gestão de Conhecimento (RAG)")
-    st.markdown("Gerencie a memória vetorial do sistema de classificação. Siga o fluxo de manutenção para garantir alta precisão.")
-    
-    tab1, tab2, tab3 = st.tabs(["1️⃣ Adicionar Rápido (Incremental)", "2️⃣ Limpeza de Contaminação", "3️⃣ Reconstrução Completa"])
-    
+    st.markdown("""
+    <div class="page-header">
+        <div class="page-header-eyebrow">Gestão de Conhecimento</div>
+        <div class="page-title">Base RAG</div>
+        <div class="page-subtitle">Gerenciamento da memória vetorial do sistema de classificação</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
+        "📋 Padrões Ativos",
+        "🔬 Busca Sandbox",
+        "➕ Adicionar Padrão",
+        "🧹 Higienização",
+        "🔨 Reconstrução",
+        "🗑️ Zerar Base",
+        "⚡ Cache / Stats",
+    ])
+
+    # ─────────────────────────────────────────────
+    # ABA 1: Padrões Ativos
+    # ─────────────────────────────────────────────
     with tab1:
-        st.markdown("#### Inserção Direta na Base")
-        st.write("Adicione novos áudios/padrões diretamente ao índice RAG atual.")
-        c1, c2 = st.columns(2)
-        with c1:
-            nome_padrao = st.text_input("Nome do Padrão (Ex: ura_santander_nova)")
-            categoria = st.selectbox("Classificação Esperada", ["ATENDIMENTO DE MÁQUINA", "ANÚNCIO DE OPERADORA", "CLIENTE MUDO"])
-        
-        with c2:
-            files_add = st.file_uploader("Áudios de Exemplo (.wav/mp3)", type=["wav", "mp3"], accept_multiple_files=True)
-            
-        if st.button("➕ Injetar RAG Atual", key="btn_add_rag"):
-            if nome_padrao and files_add:
-                with st.spinner("Enviando áudios e atualizando base física..."):
+        st.markdown('<div class="rag-tab-card">', unsafe_allow_html=True)
+        st.markdown('<div class="section-title" style="margin-bottom:16px;">Padrões Ativos no ChromaDB</div>', unsafe_allow_html=True)
+
+        col_refresh, col_info = st.columns([1, 3])
+        with col_refresh:
+            refresh = st.button("🔄 Atualizar Lista", use_container_width=True)
+
+        try:
+            res = requests.get(f"{API_URL}/v1/admin/rag/patterns", headers=api_headers(), timeout=15)
+            if res.status_code == 200:
+                data = res.json()
+                patterns = data.get("patterns", [])
+                backend = data.get("backend", "desconhecido")
+
+                with col_info:
+                    st.markdown(
+                        f'<span class="meta-chip">Backend: <strong>{backend}</strong></span>'
+                        f'&nbsp;<span class="meta-chip">Total de Padrões: <strong>{data.get("total", 0)}</strong></span>',
+                        unsafe_allow_html=True,
+                    )
+
+                if patterns:
+                    df_patterns = pd.DataFrame(patterns)
+                    df_patterns.columns = [c.capitalize() for c in df_patterns.columns]
+                    if "Vetores" in df_patterns.columns:
+                        df_patterns = df_patterns.sort_values("Vetores", ascending=False)
+                    st.dataframe(df_patterns, use_container_width=True, hide_index=True, height=320)
+
+                    # ── Zona de Exclusão de Padrão Específico ──
+                    st.markdown('<div class="divider"></div>', unsafe_allow_html=True)
+                    st.markdown('<div class="danger-zone" style="margin-top:16px;">', unsafe_allow_html=True)
+                    st.markdown('<div class="section-title" style="margin-bottom:8px;color:#f87171;">⚠️ Excluir Padrão Específico</div>', unsafe_allow_html=True)
+                    st.markdown('<div style="font-size:13px;color:#94a3b8;margin-bottom:16px;">Remove todos os vetores deste padrão do ChromaDB imediatamente, sem necessidade de reconstrução. O padrão some das buscas na próxima classificação.</div>', unsafe_allow_html=True)
+
+                    nomes_padrao = [p.get("padrao") or p.get("Padrao", "") for p in patterns]
+                    nomes_padrao = [n for n in nomes_padrao if n]
+
+                    col_del1, col_del2, col_del3 = st.columns([3, 2, 1])
+                    with col_del1:
+                        padrao_para_excluir = st.selectbox(
+                            "Selecione o Padrão",
+                            options=["— Selecione —"] + sorted(nomes_padrao),
+                            key="del_padrao_select",
+                        )
+                    with col_del2:
+                        confirmacao_del = st.text_input(
+                            "Digite o nome para confirmar",
+                            placeholder="nome_exato_do_padrao",
+                            key="del_padrao_confirm",
+                        )
+                    with col_del3:
+                        st.markdown("<br>", unsafe_allow_html=True)
+                        btn_del = st.button("🗑️ Excluir", type="primary", use_container_width=True, key="btn_del_padrao")
+
+                    can_delete = (
+                        padrao_para_excluir != "— Selecione —"
+                        and confirmacao_del.strip() == padrao_para_excluir
+                    )
+
+                    if btn_del:
+                        if can_delete:
+                            with st.spinner(f"Removendo padrão '{padrao_para_excluir}'..."):
+                                try:
+                                    import urllib.parse
+                                    nome_encoded = urllib.parse.quote(padrao_para_excluir, safe="")
+                                    res_del = requests.delete(
+                                        f"{API_URL}/v1/admin/rag/pattern/{nome_encoded}",
+                                        headers=api_headers(),
+                                        timeout=15,
+                                    )
+                                    payload_del = res_del.json()
+                                    if res_del.status_code == 200 and payload_del.get("status") == "success":
+                                        st.success(payload_del.get("message"))
+                                        st.rerun()
+                                    else:
+                                        st.error(payload_del.get("message", res_del.text))
+                                except Exception as e:
+                                    st.error(f"Falha: {e}")
+                        elif padrao_para_excluir == "— Selecione —":
+                            st.warning("Selecione um padrão antes de excluir.")
+                        else:
+                            st.error("O nome digitado não corresponde ao padrão selecionado. Confirme digitando o nome exato.")
+
+                    st.markdown("</div>", unsafe_allow_html=True)
+
+                else:
+                    st.markdown('<div class="empty-state"><div class="empty-state-icon">📭</div><div class="empty-state-text">Nenhum padrão encontrado. Adicione padrões na aba "Adicionar Padrão".</div></div>', unsafe_allow_html=True)
+            else:
+                st.error(f"Erro ao carregar padrões: {res.text}")
+        except Exception as e:
+            st.error(f"Falha de conexão: {e}")
+
+        st.markdown("</div>", unsafe_allow_html=True)
+
+
+    # ─────────────────────────────────────────────
+    # ABA 2: Busca Sandbox
+    # ─────────────────────────────────────────────
+    with tab2:
+        st.markdown('<div class="rag-tab-card">', unsafe_allow_html=True)
+        st.markdown('<div class="section-title" style="margin-bottom:8px;">Sandbox de Busca Semântica</div>', unsafe_allow_html=True)
+        st.markdown('<div style="font-size:13px;color:#94a3b8;margin-bottom:16px;">Cole uma transcrição e veja quais padrões do ChromaDB são ativados com seus scores de similaridade.</div>', unsafe_allow_html=True)
+
+        texto_teste = st.text_area(
+            "Transcrição para Testar",
+            placeholder="Ex: Olá, você ligou para a caixa postal de ...",
+            height=350,
+            key="rag_sandbox_text",
+        )
+
+        col_thresh, col_n, col_btn = st.columns([2, 1, 1])
+        with col_thresh:
+            threshold = st.slider("Threshold de Similaridade", 0.60, 0.99, 0.82, 0.01)
+        with col_n:
+            n_results = st.number_input("Top N resultados", 1, 10, 3, key="sandbox_n")
+        with col_btn:
+            st.markdown("<br>", unsafe_allow_html=True)
+            btn_test = st.button("🔍 Testar", type="primary", use_container_width=True)
+
+        if btn_test:
+            if texto_teste.strip():
+                with st.spinner("Calculando similaridade..."):
                     try:
-                        # Prepara multiplos arquivos num flat array para o multipart/form-data
-                        files_data = [('files', (f.name, f.getvalue(), 'audio/wav')) for f in files_add]
-                        data_form = {'nome_padrao': nome_padrao, 'categoria': categoria}
+                        payload = {"text": texto_teste, "threshold": threshold, "n_results": int(n_results)}
+                        res = requests.post(f"{API_URL}/v1/admin/rag/test_search", headers=api_headers(), json=payload, timeout=30)
+                        if res.status_code == 200:
+                            data = res.json()
+                            matches = data.get("matches", [])
+                            best_score = data.get("best_score", 0.0)
+                            acima = data.get("acima_threshold", [])
+
+                            # Indicador de score
+                            score_pct = int(best_score * 100)
+                            cor_score = "#34d399" if best_score >= threshold else "#f87171" if best_score < 0.65 else "#fbbf24"
+                            st.markdown(f"""
+                            <div style="display:flex;align-items:center;gap:16px;padding:16px;background:#0f172a;border-radius:10px;margin:16px 0;">
+                                <div style="font-size:36px;font-weight:800;color:{cor_score};">{score_pct}%</div>
+                                <div>
+                                    <div style="font-size:12px;color:#94a3b8;">Melhor Score de Similaridade</div>
+                                    <div style="font-size:13px;color:#e2e8f0;">
+                                        {"✅ Padrão ativado (acima do threshold)" if acima else "⚠️ Nenhum padrão ativado com score suficiente"}
+                                    </div>
+                                </div>
+                            </div>
+                            """, unsafe_allow_html=True)
+
+                            if matches:
+                                df_matches = pd.DataFrame(matches)
+                                df_matches["score"] = df_matches["score"].apply(lambda x: f"{x:.4f}")
+                                df_matches.columns = ["Padrão", "Classificação", "Score", "Trecho do Chunk"]
+                                st.dataframe(df_matches, use_container_width=True, hide_index=True)
+                            else:
+                                st.info("Nenhum match retornado. Verifique se a base RAG está populada.")
+                        else:
+                            st.error(f"Erro da API: {res.text}")
+                    except Exception as e:
+                        st.error(f"Falha: {e}")
+            else:
+                st.warning("Digite ou cole uma transcrição para testar.")
+
+        st.markdown("</div>", unsafe_allow_html=True)
+
+    # ─────────────────────────────────────────────
+    # ABA 3: Adicionar Padrão
+    # ─────────────────────────────────────────────
+    with tab3:
+        st.markdown('<div class="rag-tab-card">', unsafe_allow_html=True)
+        st.markdown('<div class="section-title" style="margin-bottom:16px;">Inserção Incremental na Base</div>', unsafe_allow_html=True)
+
+        col_nome, col_cat = st.columns(2)
+        with col_nome:
+            nome_padrao = st.text_input("Nome do Padrão", placeholder="Ex: ura_santander_nova")
+        with col_cat:
+            categoria = st.selectbox("Classificação Esperada", ["ATENDIMENTO DE MÁQUINA", "ANÚNCIO DE OPERADORA", "CLIENTE MUDO"])
+            
+        st.markdown("<br>", unsafe_allow_html=True)    
+        files_add = st.file_uploader("Áudios de Exemplo (Arraste aqui)", type=["wav", "mp3"], accept_multiple_files=True, key="rag_add_uploader")
+
+        if st.button("Injetar na Base RAG", type="primary", use_container_width=True):
+            if nome_padrao and files_add:
+                with st.spinner("Enviando áudios e atualizando base..."):
+                    try:
+                        files_data = [("files", (f.name, f.getvalue(), "audio/wav")) for f in files_add]
+                        data_form = {"nome_padrao": nome_padrao, "categoria": categoria}
                         res = requests.post(f"{API_URL}/v1/admin/rag/add", headers=api_headers(), data=data_form, files=files_data, timeout=60)
                         if res.status_code == 200:
-                            st.success(f"✅ Sucesso: {res.json().get('message')}")
-                            st.info("💡 Lembre-se de ir na Aba 3 (Reconstruir Base) no fim do dia para consolidar o novo índice vetorial!")
+                            st.success(f"{res.json().get('message')}")
+                            st.info("Lembre-se de realizar a Reconstrução Completa para consolidar o novo índice vetorial.")
                         else:
                             st.error(f"Erro: {res.text}")
                     except Exception as e:
-                        st.error(f"Falha de conexão com a API: {e}")
+                        st.error(f"Falha de conexão: {e}")
             else:
-                st.error("Preencha o nome do padrão e selecione arquivos validos (.wav/.mp3).")
-                
-    with tab2:
-        st.markdown("#### Auditoria e Limpeza Guiada de Falsos Positivos")
-        st.info("Utilize esta aba de forma isolada sempre que precisar banir Falsos MÁQUINA da base.")
-        st.warning("⚠️ O formato exigido: Arraste os arquivos físicos (.wav/.mp3) coletados nos Falsos da Qualidade.")
-        
-        files_to_clean = st.file_uploader("Arraste Áudios Contaminados (.wav):", type=["wav", "mp3"], accept_multiple_files=True, key="clean_wav_upload")
-        
-        if st.button("🧹 Iniciar Higienização Guiada", type="secondary"):
+                st.error("Preencha o nome do padrão e selecione arquivos de áudio.")
+
+        st.markdown("</div>", unsafe_allow_html=True)
+
+    # ─────────────────────────────────────────────
+    # ABA 4: Higienização
+    # ─────────────────────────────────────────────
+    with tab4:
+        st.markdown('<div class="rag-tab-card">', unsafe_allow_html=True)
+        st.markdown('<div class="section-title" style="margin-bottom:8px;">Auditoria e Limpeza de Contaminações</div>', unsafe_allow_html=True)
+        st.markdown('<div style="font-size:13px;color:#94a3b8;margin-bottom:16px;">Arraste os arquivos WAV identificados como falsos positivos para removê-los da base vetorial.</div>', unsafe_allow_html=True)
+
+        files_to_clean = st.file_uploader(
+            "Áudios Contaminados",
+            type=["wav", "mp3"],
+            accept_multiple_files=True,
+            key="clean_wav_upload",
+        )
+
+        if st.button("Iniciar Higienização", type="primary"):
             if files_to_clean:
-                with st.spinner("Procurando e exilando arquivos da Base Vetorial..."):
+                with st.spinner("Localizando e isolando arquivos contaminados..."):
                     try:
-                        files_data = [('files', (f.name, f.getvalue(), 'audio/wav')) for f in files_to_clean]
+                        files_data = [("files", (f.name, f.getvalue(), "audio/wav")) for f in files_to_clean]
                         res = requests.post(f"{API_URL}/v1/admin/rag/clean", headers=api_headers(), files=files_data, timeout=300)
                         if res.status_code == 200 and res.json().get("status") == "success":
                             payload = res.json()
-                            st.success(payload.get("message", "Contaminações purgadas!"))
-                            st.warning("⚠️ Para aplicar a 'amnésia vetorial' desses áudios aos próximos processamentos, rode a **Reconstrução** na aba 3.")
-                            
-                            with st.expander("Ver Relatório Rápido da Cirurgia"):
-                                st.code(payload.get("logs", "Nenhum log retornado."))
-                                
-                            # Monta o DataFrame dinamico do CSV Relatório para Analista!
+                            st.success(payload.get("message", "Limpeza concluída!"))
+                            st.warning("Para aplicar as mudanças, execute a Reconstrução Completa na aba ao lado.")
+
                             exilados = payload.get("exilados", [])
                             nao_encontrados = payload.get("nao_encontrados", [])
                             data_report = []
                             for item in exilados:
                                 arquivo = item.get("arquivo", item) if isinstance(item, dict) else item
                                 origem = item.get("origem", "Desconhecida") if isinstance(item, dict) else "Desconhecida"
-                                acao = f"Exilado da pasta: {origem}"
-                                data_report.append({"Arquivo Auditado": arquivo, "Ação Tomada": acao})
+                                data_report.append({"Arquivo": arquivo, "Ação": f"Exilado de: {origem}"})
                             for f in nao_encontrados:
-                                data_report.append({"Arquivo Auditado": f, "Ação Tomada": "Mantido (Não Existia na Base)"})
-                                
+                                data_report.append({"Arquivo": f, "Ação": "Não encontrado na base"})
+
                             if data_report:
-                                import pandas as pd
                                 df_report = pd.DataFrame(data_report)
-                                csv = df_report.to_csv(index=False).encode('utf-8')
+                                st.dataframe(df_report, use_container_width=True, hide_index=True)
+                                csv = df_report.to_csv(index=False).encode("utf-8")
                                 st.download_button(
-                                    label="📊 Baixar Relatório de Higienização (CSV) para o Analista",
+                                    "Baixar Relatório CSV",
                                     data=csv,
                                     file_name="relatorio_higienizacao_RAG.csv",
                                     mime="text/csv",
-                                    type="primary"
+                                    type="primary",
                                 )
-                                
                         else:
-                            st.error(f"Erro ao executar limpeza: {res.text}")
+                            st.error(f"Erro: {res.text}")
                     except Exception as e:
-                        st.error(f"Falha de conexão: {e}")
+                        st.error(f"Falha: {e}")
             else:
-                st.warning("⚠️ Envie pelo menos 1 arquivo .wav válido antes de prosseguir.")
-                
-    with tab3:
-        st.markdown("#### Reconstruir ou Restaurar Base Principal")
-        st.write("A função Principal de Criação. Ela é totalmente independente das abas anteriores e garante que a rede neural seja esculpida baseada no estado atual do HD.")
-        st.error("⚠️ Atenção: Isso apaga o índice atual e recria lendo TODOS os arquivos físicos novamente das pastas de padrões.")
-        
+                st.warning("Envie pelo menos 1 arquivo .wav antes de prosseguir.")
+
+        st.markdown("</div>", unsafe_allow_html=True)
+
+    # ─────────────────────────────────────────────
+    # ABA 5: Reconstrução Completa
+    # ─────────────────────────────────────────────
+    with tab5:
         col_rebuild, col_rollback = st.columns(2)
-        
+
         with col_rebuild:
-            st.markdown("##### 🔄 Nova Reconstrução")
-            st.info("O sistema **faz um backup automático** da versão anterior.")
-            confirmacao_str = st.text_input("Digite a palavra **reconstruir** abaixo:", key="rag_rebuild_confirmacao")
+            st.markdown('<div class="danger-zone">', unsafe_allow_html=True)
+            st.markdown('<div class="section-title" style="margin-bottom:8px;">Reconstrução Completa</div>', unsafe_allow_html=True)
+            st.markdown('<div style="font-size:13px;color:#f87171;margin-bottom:12px;">Apaga o índice atual e recria lendo TODOS os arquivos físicos das pastas de padrões. Um backup automático é criado.</div>', unsafe_allow_html=True)
+            confirmacao_str = st.text_input("Digite **reconstruir** para confirmar:", key="rag_rebuild_confirmacao")
             btn_disabled = confirmacao_str.strip().lower() != "reconstruir"
-            
-            if st.button("Iniciar Reconstrução Completa", type="primary", disabled=btn_disabled):
-                with st.spinner("Solicitando reconstrução ao servidor. Isso pode demorar (O backup de segurança será feito)..."):
+
+            if st.button("Iniciar Reconstrução", type="primary", disabled=btn_disabled):
+                with st.spinner("Reconstruindo base vetorial... isso pode levar alguns minutos."):
                     try:
                         res = requests.post(f"{API_URL}/v1/admin/rag/rebuild", headers=api_headers(), timeout=300)
                         if res.status_code == 200:
-                            st.success("Base Reconstruída! 🚀 Backup anterior salvo.")
+                            st.success("Base reconstruída com sucesso! Backup anterior preservado.")
                             with st.expander("Ver Logs"):
                                 st.code(res.json().get("logs", "Sem logs."))
                         else:
                             st.error(f"Erro: {res.text}")
                     except Exception as e:
-                        st.error(f"Falha de conexão: {e}")
-                        
+                        st.error(f"Falha: {e}")
+
+            st.markdown("</div>", unsafe_allow_html=True)
+
         with col_rollback:
-            st.markdown("##### ⏪ Restaurar Backup Antigo")
-            st.write("Se alguém fez uma reconstrução que quebrou a base ou apagou coisas importantes, você pode dar Ctrl+Z resgatando o backup anterior.")
-            if st.button("Restaurar Backup (Rollback)", type="secondary"):
-                with st.spinner("Desfazendo última Reconstrução..."):
+            st.markdown('<div class="rag-tab-card">', unsafe_allow_html=True)
+            st.markdown('<div class="section-title" style="margin-bottom:8px;">Restaurar Backup</div>', unsafe_allow_html=True)
+            st.markdown('<div style="font-size:13px;color:#94a3b8;margin-bottom:16px;">Se a última reconstrução danificou a base, restaure o backup imediatamente anterior.</div>', unsafe_allow_html=True)
+
+            if st.button("Rollback para Backup Anterior", type="secondary", use_container_width=True):
+                with st.spinner("Restaurando backup..."):
                     try:
                         res = requests.post(f"{API_URL}/v1/admin/rag/rollback", headers=api_headers(), timeout=30)
                         if res.status_code == 200 and res.json().get("status") == "success":
-                            st.success(f"✅ {res.json().get('message')}")
+                            st.success(res.json().get("message"))
                         else:
-                            st.error(f"❌ {res.json().get('message')}")
+                            st.error(res.json().get("message"))
                     except Exception as e:
-                        st.error(f"Falha de conexão com a API: {e}")
+                        st.error(f"Falha: {e}")
+
+            st.markdown("</div>", unsafe_allow_html=True)
+
+    # ─────────────────────────────────────────────
+    # ABA 6: Zerar Base
+    # ─────────────────────────────────────────────
+    with tab6:
+        st.markdown('<div class="danger-zone">', unsafe_allow_html=True)
+        st.markdown('<div class="section-title" style="margin-bottom:8px;">Zerar Base Vetorial Completa</div>', unsafe_allow_html=True)
+        st.markdown('<div style="font-size:13px;color:#f87171;margin-bottom:16px;">Remove TODOS os vetores do ChromaDB. Use apenas quando a base estiver irrecuperável e você precisar começar do zero. Esta ação não pode ser desfeita.</div>', unsafe_allow_html=True)
+
+        col_z1, col_z2 = st.columns(2)
+        with col_z1:
+            confirmacao_reset = st.text_input("Digite **zerar** para confirmar:", key="rag_reset_confirmacao")
+        btn_reset_disabled = confirmacao_reset.strip().lower() != "zerar"
+
+        if st.button("🗑️ Zerar Base Vetorial", type="primary", disabled=btn_reset_disabled):
+            with st.spinner("Zerando base vetorial..."):
+                try:
+                    res = requests.delete(f"{API_URL}/v1/admin/rag/reset", headers=api_headers(), timeout=30)
+                    if res.status_code == 200 and res.json().get("status") == "success":
+                        st.success(res.json().get("message"))
+                        st.warning("Execute a Reconstrução Completa na aba anterior para recriar a base.")
+                    else:
+                        st.error(res.json().get("message", res.text))
+                except Exception as e:
+                    st.error(f"Falha: {e}")
+
+        st.markdown("</div>", unsafe_allow_html=True)
+
+    # ─────────────────────────────────────────────
+    # ABA 7: Cache / Stats
+    # ─────────────────────────────────────────────
+    with tab7:
+        st.markdown('<div class="rag-tab-card">', unsafe_allow_html=True)
+        st.markdown('<div class="section-title" style="margin-bottom:16px;">Monitor do Cache LRU</div>', unsafe_allow_html=True)
+
+        col_cs1, col_cs2 = st.columns([3, 1])
+        with col_cs2:
+            if st.button("🔄 Atualizar Stats", use_container_width=True):
+                st.rerun()
+            if st.button("🧹 Limpar Cache", type="primary", use_container_width=True):
+                with st.spinner("Limpando cache..."):
+                    try:
+                        res = requests.post(f"{API_URL}/v1/admin/rag/cache_clear", headers=api_headers(), timeout=10)
+                        if res.status_code == 200:
+                            st.success(res.json().get("message"))
+                            st.rerun()
+                        else:
+                            st.error(res.text)
+                    except Exception as e:
+                        st.error(f"Falha: {e}")
+
+        try:
+            res = requests.get(f"{API_URL}/v1/admin/rag/cache_stats", headers=api_headers(), timeout=10)
+            if res.status_code == 200:
+                stats = res.json()
+                with col_cs1:
+                    taxa = stats.get("taxa_hit_%", 0.0)
+                    hits = stats.get("hits", 0)
+                    misses = stats.get("misses", 0)
+                    cor_taxa = "#34d399" if taxa >= 70 else "#fbbf24" if taxa >= 40 else "#f87171"
+
+                    st.markdown(f"""
+                    <div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:20px;">
+                        <div style="background:#0f172a;border-radius:10px;padding:16px;flex:1;min-width:140px;">
+                            <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;">Taxa de Acerto</div>
+                            <div style="font-size:32px;font-weight:800;color:{cor_taxa};">{taxa}%</div>
+                        </div>
+                        <div style="background:#0f172a;border-radius:10px;padding:16px;flex:1;min-width:140px;">
+                            <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;">Cache Hits</div>
+                            <div style="font-size:32px;font-weight:800;color:#34d399;">{hits}</div>
+                        </div>
+                        <div style="background:#0f172a;border-radius:10px;padding:16px;flex:1;min-width:140px;">
+                            <div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;">Cache Misses</div>
+                            <div style="font-size:32px;font-weight:800;color:#f87171;">{misses}</div>
+                        </div>
+                    </div>
+                    """, unsafe_allow_html=True)
+
+                # Detalhes por cache
+                emb = stats.get("cache_embeddings", {})
+                qry = stats.get("cache_buscas", {})
+
+                c_emb, c_qry = st.columns(2)
+                with c_emb:
+                    st.markdown("**Cache de Embeddings**")
+                    st.markdown(f"""
+                    <div style="background:#0f172a;border-radius:8px;padding:12px;font-size:13px;">
+                        <div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #1e293b;"><span style="color:#94a3b8;">Entradas em uso</span><strong>{emb.get("tamanho",0)} / {emb.get("capacidade",512)}</strong></div>
+                        <div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #1e293b;"><span style="color:#94a3b8;">TTL</span><strong>{emb.get("ttl_s",3600)}s</strong></div>
+                        <div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #1e293b;"><span style="color:#94a3b8;">Hits</span><strong style="color:#34d399;">{emb.get("hits",0)}</strong></div>
+                        <div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:#94a3b8;">Hit Rate</span><strong>{emb.get("hit_rate_pct",0)}%</strong></div>
+                    </div>
+                    """, unsafe_allow_html=True)
+                with c_qry:
+                    st.markdown("**Cache de Buscas**")
+                    st.markdown(f"""
+                    <div style="background:#0f172a;border-radius:8px;padding:12px;font-size:13px;">
+                        <div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #1e293b;"><span style="color:#94a3b8;">Entradas em uso</span><strong>{qry.get("tamanho",0)} / {qry.get("capacidade",256)}</strong></div>
+                        <div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #1e293b;"><span style="color:#94a3b8;">TTL</span><strong>{qry.get("ttl_s",600)}s</strong></div>
+                        <div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #1e293b;"><span style="color:#94a3b8;">Hits</span><strong style="color:#34d399;">{qry.get("hits",0)}</strong></div>
+                        <div style="display:flex;justify-content:space-between;padding:4px 0;"><span style="color:#94a3b8;">Hit Rate</span><strong>{qry.get("hit_rate_pct",0)}%</strong></div>
+                    </div>
+                    """, unsafe_allow_html=True)
+            else:
+                st.error(f"Erro ao buscar stats: {res.text}")
+        except Exception as e:
+            st.error(f"Falha de conexão: {e}")
+
+        st.markdown("</div>", unsafe_allow_html=True)
+
+
 def show_reports():
     st.title("📈 Relatórios IA & Qualidade")
     st.markdown("Gere insights executivos usando Gemini/Llama sobre os lotes processados.")
