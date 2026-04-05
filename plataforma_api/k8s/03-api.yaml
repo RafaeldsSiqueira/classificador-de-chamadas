@@ -123,10 +123,11 @@ metadata:
   name: api-service
   namespace: classificador
 spec:
-  type: ClusterIP          # Interno ao cluster. O Ingress vai expor externamente.
+  type: NodePort           # Exposto para a rede local (acesso externo dinâmico sem Ingress confuso)
   selector:
     app: classificador-api
   ports:
     - protocol: TCP
       port: 8000
       targetPort: 8000
+      nodePort: 30080
