@@ -99,11 +99,11 @@ spec:
               mountPath: /app/relatorios
           resources:
             requests:
-              memory: "512Mi"       # API é leve (não carrega modelos)
-              cpu: "250m"
-            limits:
-              memory: "1Gi"
+              memory: "1000Mi"       # API é leve (não carrega modelos)
               cpu: "500m"
+            limits:
+              memory: "2Gi"
+              cpu: "1000m"
       volumes:
         - name: uploads-storage
           persistentVolumeClaim:
@@ -123,10 +123,13 @@ metadata:
   name: api-service
   namespace: classificador
 spec:
-  type: ClusterIP          # Interno ao cluster. O Ingress vai expor externamente.
+  #  type: ClusterIP          # Interno ao cluster. O Ingress vai expor externamente.
+  type: NodePort           # Exposto para a rede local (acesso externo dinâmico sem Ingress confuso)
   selector:
     app: classificador-api
   ports:
     - protocol: TCP
       port: 8000
       targetPort: 8000
+      nodePort: 30080
+

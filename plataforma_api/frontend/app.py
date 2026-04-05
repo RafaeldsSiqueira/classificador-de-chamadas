@@ -916,7 +916,7 @@ def show_rag_manager():
                 with st.spinner("Calculando similaridade..."):
                     try:
                         payload = {"text": texto_teste, "threshold": threshold, "n_results": int(n_results)}
-                        res = requests.post(f"{API_URL}/v1/admin/rag/test_search", headers=api_headers(), json=payload, timeout=30)
+                        res = requests.post(f"{API_URL}/v1/admin/rag/test_search", headers=api_headers(), json=payload, timeout=120)
                         if res.status_code == 200:
                             data = res.json()
                             matches = data.get("matches", [])
