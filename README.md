@@ -182,6 +182,15 @@ curl -X POST "http://localhost:8000/v1/audio/triage" \
 2. **Higienização de Mailing On-the-Fly:** Enviar rajadas de áudios curtos para limpar bases de "caixa postal" antes de subir campanhas ativas.
 3. **Auditoria de Qualidade em Linha:** Confirmar se o "Alô" gravado pelo sistema bate com o que o operador relatou em tempo real.
 
+### 5. Documentação Interativa da API e Sandbox (Swagger UI)
+
+A API fornece uma interface web inteligente (Swagger UI) construída sobre o FastAPI. Lá você pode ler a documentação técnica oficial de cada rota e **testar requisições diretamente do seu navegador** clicando no botão "Try it Out", sem precisar de terminal ou programas como Postman.
+
+Nessa tela você encontra inclusive os métodos de administração interna (`/v1/admin/rag/*`) que alimentam a Gestão de Conhecimento e as lógicas de Cache.
+
+Para abrir esta documentação, bastar acessar a raiz da API com o sufixo `/docs`:
+👉 `http://localhost:8000/docs` (ou use o IP correspondente fornecido na instalação do Kubernetes)
+
 
 ## 🚀 Opções de Deploy e Instalação
 
