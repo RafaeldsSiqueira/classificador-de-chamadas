@@ -18,14 +18,17 @@ api_key_scheme = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 app = FastAPI(
     title="CCT Call Classifier API",
-    version="4.1.0",
+    version="4.2.0",
     description="""
-## API de Classificação de Chamadas (v4.1)
+## API de Classificação de Chamadas (v4.2)
 
 Classifica automaticamente gravações telefônicas em categorias principais:
 - **HUMANO (Atendimento)** - Pessoa real atendeu
 - **MÁQUINA (Voicemail/URA)** - Caixa postal ou URA
 - **LIGAÇÃO MUDA** - Sem áudio detectado
+
+### 🧠 Gestão Inteligente RAG (ChromaDB)
+O sistema conta com um banco vetorial ativo suportado pelo ChromaDB. A API fornece endpoints gerenciais (`/v1/admin/rag/*`) para administrar o aprendizado da IA, pesquisar padrões em tempo real (Sandbox) e monitorar a saúde do LRU Cache de embeddings para economia de GPU/CPU.
 
 ### ⚡ Triagem Rápida para PABX (Endpoint Síncrono)
 Para integrações que exigem decisão em **tempo real** (como um PABX transferindo uma ligação), utilize a rota `/v1/audio/triage`. Ela roda as análises físicas, acústicas e LLM na hora e devolve se a linha é `HUMANO` ou `ROBÔ` no ato da requisição.
@@ -165,8 +168,8 @@ def health_check():
     auth_mode = "autenticação habilitada" if API_SECRET_KEY else "⚠️ sem autenticação (dev mode)"
     return {
         "status": "online",
-        "service": "CCT Call Classifier API",
-        "version": "4.1.0",
+        "service": "CCT Call Classifier API & RAG Manager",
+        "version": "4.2.0",
         "auth": auth_mode
     }
 
