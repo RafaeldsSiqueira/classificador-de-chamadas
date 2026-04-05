@@ -99,11 +99,11 @@ spec:
               mountPath: /app/relatorios
           resources:
             requests:
-              memory: "512Mi"       # API é leve (não carrega modelos)
-              cpu: "250m"
-            limits:
-              memory: "1Gi"
+              memory: "1Gi"       # API agora carrega o modelo RAG pro Sandbox
               cpu: "500m"
+            limits:
+              memory: "2Gi"
+              cpu: "1000m"
       volumes:
         - name: uploads-storage
           persistentVolumeClaim:

@@ -9,14 +9,17 @@ Sistema inteligente de roteamento e auditoria automática de chamadas telefônic
 
 ---
 
-## ✨ Novidades v4.2 (Março 2026)
+## ✨ Novidades v4.2 (Abril 2026)
 
 🧠 **ChromaDB Nativo** - Banco vetorial persistente substitui o JSON legado (10x mais robusto e preciso)
 🛡️ **Guilhotina Temporal** - Áudios >= 15s com < 2 palavras transcritas são classificados como MÁQUINA automaticamente
 ⚖️ **Veto Forense Absoluto** - Score Forense tem poder de veto sobre a transcrição em casos ambíguos
 ⚡ **Nivelamento de Embeddings** - Dimensões padronizadas para 384 (MiniLM-L6-v2), eliminando Shape Mismatch
 🔧 **Smart RAG Guard** - Try/Except protege o worker contra falhas de dimensão do banco vetorial
-📦 **Dependências Explícitas** - `chromadb>=1.0.0` e `sentence-transformers>=2.2.0` oficializados no requirements
+📦 **Dependências Explícitas** - `chromadb>=1.0.0` e `pandas`, `openpyxl` oficializados no requirements
+🎛️ **Painel de Gestão RAG** - Nova interface no Streamlit com Busca Sandbox e afinamento de Threshold visual
+📈 **Monitoramento LRU Cache** - Métricas de Cache Hits, Misses, Taxa de Acerto e TTL exibidos em tempo real para auditoria de economia de GPU/CPU
+📑 **Relatório Excel Avançado** - Suporte completo à exportação via `generate_report.py` no Backend do Kubernetes
 
 ### Novidades v4.1 (Março 2026):
 
