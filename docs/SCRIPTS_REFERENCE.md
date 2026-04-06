@@ -141,12 +141,14 @@ Você pode ver arquivos em `src/` (como `rag_search.py`, `classifier_llm.py`).
 - **`src/*.py`**: São **PEÇAS DO MOTOR**. Eles não são feitos para você rodar manualmente no dia a dia (embora tenham testes internos). Eles são importados pelos scripts acima.
 - **`scripts/*.py`**: São as **FERRAMENTAS**. É aqui que você dá os comandos.
 
-**Resumo da Hierarquia:**
+**Resumo da Hierarquia `src/` (Módulos Base):**
 1. `mass_cleanup.py` (Gerente) -> Chama...
 2. `limpar_padroes_humanos.py` (Operário) -> Usa...
-3. `src/forensic_analyzer.py` (Especialista) -> Analisa o áudio.
+3. `src/forensic_analyzer.py` (Especialista) -> Analisa o espectro de áudio.
+4. `src/diarization.py` -> Analisa quem está falando (VAD/Speaker).
+5. `src/generate_report.py` -> Cria as planilhas Excel avançadas.
 
-> **Nota sobre `src/classifier_llm.py`:** Além do motor principal de classificação, este módulo possui um **Filtro de Densidade de Fala** *(v4.2)*. Ele intercepta áudios com duração > 10s e ≤ 4 palavras transcritas *antes* de enviar para a IA, evitando falsos positivos de HUMANO causados por alucinações do Whisper em longos períodos de silêncio. O veto forense (diarização de múltiplos falantes) desativa o filtro para preservar humanos genuinamente silenciosos.
+> **Nota sobre `src/classifier_llm.py`:** Além do motor principal de classificação usando o Groq/Gemini, este módulo possui um **Filtro de Densidade de Fala** *(v4.2)*. Ele intercepta áudios com duração > 10s e ≤ 4 palavras transcritas *antes* de enviar para a IA, evitando falsos positivos de HUMANO causados por alucinações do Whisper em longos períodos de silêncio. O veto forense (`diarization.py`) desativa o filtro para preservar humanos genuinamente silenciosos.
 
 ---
 
@@ -264,7 +266,29 @@ python3 scripts/stats_tempo.py relatorios/resultado_lote.csv
 
 ## 🔐 Scripts de Infraestrutura
 
-### 10. `liberar_chaves.sh` 🔑
+### 10. `deploy_minikube.sh` 🚀
+
+**Propósito:** Realiza o "Deploy Zero-Click" de todo o ambiente de microsserviços (API, Worker, Frontend, Redis) num cluster Kubernetes local/produção (Minikube).
+
+**Quando usar:**
+- Para aplicar qualquer mudança de código nos pods do cluster.
+- Para subir o ambiente inteiro de uma vez do zero.
+
+**Uso:**
+```bash
+bash scripts/deploy_minikube.sh
+```
+
+**O que ele faz:**
+1. Valida Docker e chaves `.env`.
+2. Inicia o Minikube (com 7 CPUs e 20GB RAM).
+3. Sincroniza `src/` com o worker e faz build das 3 imagens nativamente no cluster.
+4. Criptografa `.env` no cluster (Secrets).
+5. Aplica todos os `.yaml` e reinicia os Pods afetados.
+
+---
+
+### 10.1 `liberar_chaves.sh` 🔑
 
 **Propósito:** Decripta chaves API do `.env.enc` para `.env`
 
@@ -355,6 +379,7 @@ HF_TOKEN=...                # Diarização (pyannote)
 | **limpar_padroes_humanos.py** | 🟢 Trimestral | Limpeza qualidade | Quarentena + CSV |
 | **analisar_padroes_rag.py** | 🟡 Semanal | Auditoria RAG | Console stats |
 | **audit_cleanup.py** | 🟡 Semanal | Auditoria + limpeza integrada | CSV + quarentena |
+| **deploy_minikube.sh** | 🔵 Ad-hoc | Atualizar K8s / Deploy | Container Rollouts |
 | **stress_test.py** | 🔵 Ad-hoc | Teste de carga da API | Console stats |
 | **preparar_producao.sh** | 🔵 Release | Empacotar para produção | .zip limpo |
 | **auditoria_mudos.py** | 🔵 Ad-hoc | Debug mudos | Console table |
