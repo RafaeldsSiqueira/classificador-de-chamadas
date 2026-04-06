@@ -155,7 +155,7 @@ def extract_all_humanos(df):
 
             if dur > 10.0 and palavras <= 4:
                 risco = "ALTO"
-                motivos_risco.append(f"{dur:.1f}s com {palavras}p (densidade mínima → alucinação ASR)")
+                motivos_risco.append(f"{dur:.1f}s com {palavras}p (revisar alucinação ASR)")
             if rms < 0.02:
                 risco = "ALTO"
                 motivos_risco.append(f"RMS {rms:.4f} (silêncio praticamente total)")
@@ -495,7 +495,7 @@ Score Forense na zona cinzenta (0.0–0.3)? Score abaixo do threshold de veto? D
 
 ## 5. Recomendações de Correção do Modelo
 (Liste 3 ajustes técnicos específicos para reduzir esses falsos positivos nas próximas rodadas:
-exemplo: ajustar threshold do Filtro de Densidade, calibrar limiar do Score Forense, adicionar
+exemplo: calibrar limiar do Score Forense, adicionar novos padrões RAG de URA, etc.
 padrões de alucinação na lista blocklist do ASR.)
 
 ---
@@ -531,12 +531,15 @@ def run_audit(csv_path, output_path=None):
         print(f"❌ Arquivo não encontrado: {csv_path}")
         return None
 
+    dir_name = os.path.dirname(csv_path)
+    if not dir_name:
+        dir_name = "."
+    base_name = os.path.basename(csv_path).replace(".csv", "")
+
     if output_path:
         out_path = output_path
     else:
         # Gera nome automático baseado no CSV
-        dir_name = os.path.dirname(csv_path)
-        base_name = os.path.basename(csv_path).replace(".csv", "")
         out_path = os.path.join(dir_name, f"REVIEW_IA_{base_name}.md")
 
     print(f"🚀 Iniciando Auditoria IA para: {csv_path}")
@@ -561,8 +564,9 @@ def run_audit(csv_path, output_path=None):
     out_path_qa = os.path.join(dir_name, f"REVIEW_IA_QA_{base_name}.md")
     generate_qa_report(model, df, samples, out_path_qa)
 
-    # 3. Raio-X Profundo: Auditoria Individual de todos os HUMANOS → REMOVIDO
-    # Agora integrado como Seção 5 dentro do relatório executivo acima.
+    # 3. Raio-X Profundo: Auditoria Individual de todos os HUMANOS
+    out_path_humanos = os.path.join(dir_name, f"REVIEW_IA_HUMANOS_{base_name}.md")
+    generate_human_audit_report(model, df, out_path_humanos)
 
 def main():
     parser = argparse.ArgumentParser(description="AI Executive/QA Reviewer")

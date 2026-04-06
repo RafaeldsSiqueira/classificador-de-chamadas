@@ -1,4 +1,4 @@
-# 🛠️ Scripts Reference - v3.3
+# 🛠️ Scripts Reference - v4.2 🚀
 
 Este documento descreve todos os scripts utilitários disponíveis em `scripts/` e quando utilizá-los.
 
@@ -148,7 +148,7 @@ Você pode ver arquivos em `src/` (como `rag_search.py`, `classifier_llm.py`).
 4. `src/diarization.py` -> Analisa quem está falando (VAD/Speaker).
 5. `src/generate_report.py` -> Cria as planilhas Excel avançadas.
 
-> **Nota sobre `src/classifier_llm.py`:** Além do motor principal de classificação usando o Groq/Gemini, este módulo possui um **Filtro de Densidade de Fala** *(v4.2)*. Ele intercepta áudios com duração > 10s e ≤ 4 palavras transcritas *antes* de enviar para a IA, evitando falsos positivos de HUMANO causados por alucinações do Whisper em longos períodos de silêncio. O veto forense (`diarization.py`) desativa o filtro para preservar humanos genuinamente silenciosos.
+> **Nota sobre `src/classifier_llm.py`:** O motor principal de classificação usando o Groq/Gemini recebe um pré-contexto forense avançado (diarização e score espectral) para evitar falsos positivos de HUMANO. O veto espectral entra em ação para preservar a classificação como MÁQUINA caso o áudio curto apresente características fortes de URA, mesmo que a transcrição falhe ou não bata no banco RAG.
 
 ---
 
@@ -212,8 +212,8 @@ python3 scripts/ai_reviewer.py relatorios/resultado.csv --output relatorio_exec.
 **Propósito:** Compara dois relatórios CSV de classificação (antes vs depois)
 
 **Quando usar:**
-- Validar melhorias de versão (v3.2 vs v3.3)
-- A/B testing de configurações
+- Validar melhorias de versão (v4.1 vs v4.2)
+- Testar novos thresholds de SPECTRAL VETO (Scores de 0.30+)
 - Verificar impacto de mudanças
 
 **Uso:**
@@ -387,7 +387,7 @@ HF_TOKEN=...                # Diarização (pyannote)
 | **processamento_lote.py** | 🔴 Diário | Processar lotes via terminal | CSV, Excel, pastas |
 | **worker_redis.py** | 🔴 Contínuo | Processar lotes via API (Docker) | Redis → result |
 | **ai_reviewer.py** | 🟡 Semanal | Insights gerenciais | Markdown executivo |
-| **reconstruir_rag.py** | 🟢 Mensal | Atualizar RAG | vector_store.json |
+| **reconstruir_rag.py** | 🟢 Mensal | Atualizar RAG | ChromaDB / vector_store.json |
 | **limpar_padroes_humanos.py** | 🟢 Trimestral | Limpeza qualidade | Quarentena + CSV |
 | **analisar_padroes_rag.py** | 🟡 Semanal | Auditoria RAG | Console stats |
 | **audit_cleanup.py** | 🟡 Semanal | Auditoria + limpeza integrada | CSV + quarentena |
@@ -471,6 +471,26 @@ bash plataforma_api/scripts/preparar_producao.sh
 - **Exclui:** `venv/`, caches HuggingFace, `.git/`, logs, áudios temporários
 
 > **Ver também:** `plataforma_api/docs/GUIA_MIGRACAO_PRODUCAO.md` para o passo a passo completo de migração.
+
+---
+
+### 14. `scripts/limpeza_automatica.sh` 🧹
+
+**Propósito:** Garbage Collector (Rotina de Limpeza Automática). Previne a superlotação do disco da máquina excluindo áudios temporários e relatórios antigos.
+
+**Quando usar:**
+- Idealmente em ambiente de Produção ou Testes contínuos.
+- Deve ser configurado no Crontab da VM (`crontab -e`).
+
+**Limites de Execução:**
+- Áudios temporários (`/tmp/uploads`): Exclui arquivos com MAIS de **2 dias**
+- Relatórios gerados (`relatorios/`): Exclui arquivos com MAIS de **30 dias**
+- Logs textuais (`logs/` e `*.log` raiz): Exclui arquivos com MAIS de **15 dias**
+
+**Exemplo de agendamento no Crontab (Todos os dias às 03h00):**
+```bash
+0 3 * * * /bin/bash /caminho/para/meu_classificador/scripts/limpeza_automatica.sh >> /tmp/limpeza_classificador.log 2>&1
+```
 
 ---
 

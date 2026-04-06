@@ -366,14 +366,18 @@ class CallClassifier:
                 return None, None
 
     def detect_silence(self, y, threshold=0.005):
+        if len(y) == 0:
+            return True, 0.0
         rms = librosa.feature.rms(y=y)[0]
         media_rms = np.mean(rms)
         return media_rms < threshold, media_rms
 
     def detect_beep(self, y, sr):
+        if len(y) == 0:
+            return False, 0.0
         # Calcula RMS local para garantir que não é apenas ruído de fundo em silêncio
         rms = librosa.feature.rms(y=y)[0]
-        max_rms = np.max(rms)
+        max_rms = np.max(rms) if len(rms) > 0 else 0.0
         
         # Se o volume máximo for muito baixo, não pode ser um beep de atendimento válido
         # Aumentando limiar de 0.02 para 0.05
@@ -386,8 +390,8 @@ class CallClassifier:
         magnitude = np.abs(fourier)
         
         # Ignora frequências muito baixas (DC component, rumble) para cálculo da média
-        valid_indices = np.where(abs(freqs * sr) > 50)
-        mean_val = np.mean(magnitude[valid_indices])
+        valid_indices = np.where(abs(freqs * sr) > 50)[0]
+        mean_val = np.mean(magnitude[valid_indices]) if len(valid_indices) > 0 else 0.0
         
         peak_idx = np.argmax(magnitude)
         peak_freq = abs(freqs[peak_idx] * sr)
@@ -504,8 +508,8 @@ class CallClassifier:
             "is_beep": False # Campo explícito para beep
         }
 
-        if y is None:
-            result["detalhes"] = "Falha ao carregar arquivo"
+        if y is None or len(y) == 0:
+            result["detalhes"] = "Falha ao carregar arquivo ou áudio vazio"
             return result
 
         # 1. Detectar Ligação Muda (Silêncio Absoluto/Baixo RMS)

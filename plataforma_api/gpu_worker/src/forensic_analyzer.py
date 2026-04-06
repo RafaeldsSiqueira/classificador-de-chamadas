@@ -192,6 +192,9 @@ def analyze_spectral_features(audio_path, duration_limit=10):
             return None
     
     try:
+        # 0. Checagem de áudio vazio
+        if len(y) == 0:
+            return None
         # 1. Spectral Rolloff (Corte de frequências)
         # Codecs telefônicos e audio sintético tendem a ter corte abrupto
         rolloff = librosa.feature.spectral_rolloff(y=y, sr=sr, roll_percent=0.85)

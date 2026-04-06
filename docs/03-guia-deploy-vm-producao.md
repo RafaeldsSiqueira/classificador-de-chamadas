@@ -281,6 +281,8 @@ print(f'✅ {client.get_collection(\"padroes_rag\").count()} padrões no ChromaD
 ---
 
 
+## 7. Roadmap: Migração para GPU (Futuro)
+
 Se o classificador-de-chamadas no futuro crescer e justificar o aluguel de uma máquina suprema com placa de vídeo (Ex: Nvidia L4, T4, A10g), toda essa estrutura do Kubernetes será reaproveitada perfeitamente. Você só precisará atualizar as seguintes 4 chaves para liberar a Inteligência Artificial acelerada por Hardware:
 
 1. **Na Máquina Linux Host:** Será obrigatório instalar via linha de comando os Drivers CUDA Nvidia e o pacote extra `nvidia-container-toolkit` que joga a Placa da máquina para dentro de "ambientes enjaulados".

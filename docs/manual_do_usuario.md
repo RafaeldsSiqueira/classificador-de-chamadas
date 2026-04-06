@@ -390,3 +390,15 @@ Exemplo real resolvido:
 
 O **Score Forense** (análise espectral física do áudio) agora tem **poder de veto** sobre a classificação. Se o score indicar máquina (`<= 0.3`) em uma chamada classificada como muda/silenciosa, ela é reclassificada automaticamente para `ATENDIMENTO DE MÁQUINA`.
 
+### 🧲 Como o Sistema Diferencia uma Pessoa Rápida de um Apito de Máquina? (Física Acústica)
+
+Muitas vezes uma ligação de máquina contém apenas um beep agudo (caixa postal) e depois desliga, ou alguém diz uma palavra curta ("beleza") e o sistema diz que é máquina. Muitas pessoas perguntam: **"Isso não é uma alucinação e se for um humano?"**
+
+A resposta é **Não!** O sistema não tenta "adivinhar" focado apenas no texto. Ele usa recursos físicos reais de ondas sonoras:
+
+1. **A Regra do Apito (Beep de 425Hz):** Quando a operadora ou secretária eletrônica dá o aviso sonoro "piiiii", ela usa uma frequência pura (uma onda senoidal quase exclusiva nos 400Hz - 1500Hz). O nosso algoritmo de matemática aplicada faz uma leitura do "eletrocardiograma" do áudio. Se essa frequência pura for **600 vezes maior** que as demais ondas de fundo ao mesmo tempo, ele não tem dúvidas: é um Apito (Beep) de sistema, e barra o fluxo como `ATENDIMENTO DE MÁQUINA` na mesma hora.
+2. **Variância Tonal da Voz Humana (Centroid STD):** Se um humano atender e falar "Beleza" (sem apito de máquina ao fundo), o sistema avalia a Variância Tonal. As cordas vocais são caóticas e mudam de tom centenas de vezes por segundo (variância alta, geralmente > 800). Um robô puro tem variância minúscula.
+3. **Plosivas e Fricativas (ZCR - Zero Crossing Rate):** O som das letras "B", "Z" ou um humano respirando geram interferências físicas que o nosso sistema quantifica. A limpeza robótica nunca imita o "sujeira orgânica" da voz humana sem falhar no ZCR.
+
+Portanto, um falso positivo de máquina motivado somente pelo áudio requereria uma anomalia extrema do mundo físico (Ex: um alarme de carro disparando exatos 425Hz puros perto da boca do cliente). Caso contrário, a identificação é fisicamente implacável!
+

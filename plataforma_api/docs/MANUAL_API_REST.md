@@ -280,19 +280,41 @@ Adiciona novos arquivos `.wav` diretamente nas pastas de matriz humana e avisa o
     *   `categoria`: Ex: `ATENDIMENTO DE MÁQUINA` ou `CLIENTE MUDO`
     *   `files`: Lista de arquivos `UploadFile` (.wav ou .mp3).
 
-### 8. Higienização Cirúrgica do RAG (Remover Falsos)
+### 8. Remover Padrão Específico
+**`DELETE /v1/admin/rag/pattern/{pattern}`**
+Remove todos os vetores de um padrão específico diretamente do ChromaDB, sem precisar reconstruir toda a base.
+*   **Parâmetro de rota:** `pattern`: Nome exato do padrão.
+
+### 9. Higienização Cirúrgica do RAG (Remover Falsos)
 **`POST /v1/admin/rag/clean`**
 Purga áudios da base histórica se foram identificados como contaminações cruzadas (Humanos infiltrados ou vice-versa).
 *   **Parâmetros (Form-Data):**
     *   `files`: Áudios suspeitos a serem limpos. A IA identifica pelo nome original e remove da vetorização, devolvendo no JSON quais foram exilados da máquina.
 *   **Resposta:** Inclui a coluna `origem` indicando de qual pasta/padrão o arquivo foi removido.
 
-### 9. Reconstrução Vetorial / Rollback
+### 10. Listar Padrões e Consulta Sandbox
+**`GET /v1/admin/rag/patterns`**
+Lista todos os padrões ativos no ChromaDB, retornando contagem de chunks, categoria e origem de cada um.
+**`POST /v1/admin/rag/sandbox`**
+Realiza uma busca semântica livre. Útil para testar limiares (thresholds) de similaridade.
+*   **Corpo (JSON):** `{"text": "sua transcrição", "threshold": 0.82, "top_k": 3}`
+
+### 11. Reconstrução Vetorial / Rollback
 **`POST /v1/admin/rag/rebuild`**
 Consolida todas as injeções e higienizações acima e cria uma nova memória matriz lendo os arquivos locais. *(Leva 1-2 minutos)*.
-
 **`POST /v1/admin/rag/rollback`**
 Restaura o backup exato do estado do dia anterior.
+
+### 12. Monitoramento e Limpeza de Cache RAG
+**`GET /v1/admin/rag/status`**
+Retorna a taxa de acerto (Hit Ratio) e o tamanho em memória dos caches de Embeddings e Buscas.
+**`POST /v1/admin/rag/clear_cache`**
+Esvazia forçadamente os caches LRU de memória RAM.
+
+### 13. Zerar Base Total (Wipe Database)
+**`DELETE /v1/admin/rag/clear`**
+Remove completa e definitivamente todos os vetores do ChromaDB em uma única operação. (Não possui rollback automático).
+
 
 > #### ⚠️ RESET TOTAL (Wipe Database do Zero)
 > Caso você deseje apagar a memória do RAG completamente e começar sem nenhum áudio treinado:
@@ -301,7 +323,7 @@ Restaura o backup exato do estado do dia anterior.
 > 2. Pelo Dashboard Web (Aba 3 de Gestão de Conhecimento), clique em **"Iniciar Reconstrução Completa"**.
 > 3. O sistema varrerá a pasta (agora vazia) e criará um `vector_store.json` virginal, zerando a memória do sistema.
 
-### 10. Download de Arquivos e Execução de Relatórios
+### 14. Download de Arquivos e Execução de Relatórios
 **`POST /v1/admin/relatorios/review`**
 Desperta a Inteligência Artificial (LLM Geral) para ler todos os metadados do lote atual e escrever uma tese/conclusão de qualidade (`.md`).
 **`POST /v1/reports/export_csv`**
@@ -311,7 +333,7 @@ Lista todos os Relatórios `Lotes_Unicos` (Markdown e Excel) finalizados gravado
 **`GET /v1/admin/reports/download/{filename}`**
 Permite ao CRM do cliente fazer o download binário remoto do arquivo especificado.
 
-### 11. Governança de Cache (Manutenção de Fila)
+### 15. Governança de Cache (Manutenção de Fila)
 **`DELETE /v1/admin/queue`**
 Esvazia a fila de processamento atual do Redis. Cancela tudo que estava pendente.
 

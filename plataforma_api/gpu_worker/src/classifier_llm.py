@@ -692,10 +692,17 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                     # jamais podemos confiar no LLM se ele insistir em HUMANO só porque o texto era bonito.
                     if cat_ia == "HUMANO" or "HUMANO" in cat_ia:
                         f_score = result.get("forensic_score", 0.0)
+                        spec_score = result.get("spectral_machine_prob", 0.0)
+                        
                         if f_score >= 0.35:
                             print(f"   🛑 CORREÇÃO PÓS-IA: LLM votou HUMANO, mas o áudio é fisicamente SINTÉTICO (Score {f_score:.2f}). Revertendo para MÁQUINA.")
                             final_result["categoria"] = "ATENDIMENTO DE MÁQUINA"
                             final_result["razao"] = f"LLM disse Humano, mas VETO FORENSE prevalece (Score {f_score:.2f} > 0.35 indica robô/URA). " + final_result.get("razao", "")
+                        
+                        elif spec_score >= 0.30:
+                            print(f"   🛑 CORREÇÃO PÓS-IA: LLM votou HUMANO, mas o ESPECTRO indica SINTÉTICO/URA (Spec Score {spec_score:.2f}). Revertendo para MÁQUINA.")
+                            final_result["categoria"] = "ATENDIMENTO DE MÁQUINA"
+                            final_result["razao"] = f"LLM disse Humano, mas VETO ESPECTRAL prevalece para áudio muito curto (Score {spec_score:.2f} >= 0.30). " + final_result.get("razao", "")
 
                     # Se a IA disse "OUTRO" (ou seja, não entendeu nada), tentamos salvar com regras de sinal
                     if cat_ia == "OUTRO":
