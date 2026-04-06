@@ -1,4 +1,4 @@
-# 🛠️ Scripts Reference - v3.3
+# 🛠️ Scripts Reference - v4.2 🚀
 
 Este documento descreve todos os scripts utilitários disponíveis em `scripts/` e quando utilizá-los.
 
@@ -141,10 +141,14 @@ Você pode ver arquivos em `src/` (como `rag_search.py`, `classifier_llm.py`).
 - **`src/*.py`**: São **PEÇAS DO MOTOR**. Eles não são feitos para você rodar manualmente no dia a dia (embora tenham testes internos). Eles são importados pelos scripts acima.
 - **`scripts/*.py`**: São as **FERRAMENTAS**. É aqui que você dá os comandos.
 
-**Resumo da Hierarquia:**
+**Resumo da Hierarquia `src/` (Módulos Base):**
 1. `mass_cleanup.py` (Gerente) -> Chama...
 2. `limpar_padroes_humanos.py` (Operário) -> Usa...
-3. `src/forensic_analyzer.py` (Especialista) -> Analisa o áudio.
+3. `src/forensic_analyzer.py` (Especialista) -> Analisa o espectro de áudio.
+4. `src/diarization.py` -> Analisa quem está falando (VAD/Speaker).
+5. `src/generate_report.py` -> Cria as planilhas Excel avançadas.
+
+> **Nota sobre `src/classifier_llm.py`:** O motor principal de classificação usando o Groq/Gemini recebe um pré-contexto forense avançado (diarização e score espectral) para evitar falsos positivos de HUMANO. O veto espectral entra em ação para preservar a classificação como MÁQUINA caso o áudio curto apresente características fortes de URA, mesmo que a transcrição falhe ou não bata no banco RAG.
 
 ---
 
@@ -195,8 +199,11 @@ python3 scripts/ai_reviewer.py relatorios/resultado.csv --output relatorio_exec.
 - Análise de anomalias
 - Sugestões de ação imediata
 - Auditoria de amostras prioritárias (quais áudios ouvir)
+- **🔍 Seção 5 — Raio-X das Classificações HUMANO** *(v4.2)*: tabela completa com todos os casos classificados como HUMANO no lote, veredito individual (GENÚINO / SUSPEITO / FALSO POSITIVO PROVÁVEL) baseado em RMS, palavras e Score Forense, e diagnóstico forense de cada falso positivo detectado.
 
 **Requer:** GEMINI_API_KEY (usa Gemini 2.5 Flash)
+
+> **Nota de Arquitetura:** A Seção 5 é calculada localmente *antes* de chamar a IA — a classificação de risco (ALTO/MÉDIO/BAIXO) já é resolvida em Python e enviada como contexto no prompt, sem custo extra de tokens.
 
 ---
 
@@ -205,8 +212,8 @@ python3 scripts/ai_reviewer.py relatorios/resultado.csv --output relatorio_exec.
 **Propósito:** Compara dois relatórios CSV de classificação (antes vs depois)
 
 **Quando usar:**
-- Validar melhorias de versão (v3.2 vs v3.3)
-- A/B testing de configurações
+- Validar melhorias de versão (v4.1 vs v4.2)
+- Testar novos thresholds de SPECTRAL VETO (Scores de 0.30+)
 - Verificar impacto de mudanças
 
 **Uso:**
@@ -259,7 +266,29 @@ python3 scripts/stats_tempo.py relatorios/resultado_lote.csv
 
 ## 🔐 Scripts de Infraestrutura
 
-### 10. `liberar_chaves.sh` 🔑
+### 10. `deploy_minikube.sh` 🚀
+
+**Propósito:** Realiza o "Deploy Zero-Click" de todo o ambiente de microsserviços (API, Worker, Frontend, Redis) num cluster Kubernetes local/produção (Minikube).
+
+**Quando usar:**
+- Para aplicar qualquer mudança de código nos pods do cluster.
+- Para subir o ambiente inteiro de uma vez do zero.
+
+**Uso:**
+```bash
+bash scripts/deploy_minikube.sh
+```
+
+**O que ele faz:**
+1. Valida Docker e chaves `.env`.
+2. Inicia o Minikube (com 7 CPUs e 20GB RAM).
+3. Sincroniza `src/` com o worker e faz build das 3 imagens nativamente no cluster.
+4. Criptografa `.env` no cluster (Secrets).
+5. Aplica todos os `.yaml` e reinicia os Pods afetados.
+
+---
+
+### 10.1 `liberar_chaves.sh` 🔑
 
 **Propósito:** Decripta chaves API do `.env.enc` para `.env`
 
@@ -321,6 +350,18 @@ python3 scripts/reconstruir_rag.py
 
 ---
 
+## 🧰 Utilitários Auxiliares (Debug & Infraestrutura)
+
+Para não poluir o fluxo de trabalho principal, estes scripts menores são usados pontualmente durante desenvolvimento ou diagnóstico isolado:
+
+- **`organizar_arquivos_por_csv.py`**: Lê um relatório gerado e fisicamente move/copia os `.WAV` para pastas separadas por classificação (útil se o `--organize` do processamento paralelo falhou ou foi esquecido).
+- **`migrar_rag_para_chroma.py`**: Ferramenta de uso único para migrar padrões do antigo arquivo estático JSON para o banco de dados nativo do ChromaDB.
+- **`auditar_arquivo.py` / `diagnose_audio.py` / `simple_diagnose.py` / `teste_forense.py`**: Pequenos scripts de linha de comando para testar rapidamente uma única gravação. Eles imprimem no terminal os dados brutos de espectro, RMS e a resposta crua do LLM/Whisper para fins de troubleshooting acústico.
+- **`gerar_relatorio_final_humanos.py` / `listar_humanos_resgatados.py`**: Auxiliares voltados exclusivamente para extrair e compilar métricas dos áudios provenientes do fluxo da Quarentena de Humanos.
+- **`test_problematic_audios.py` / `verify_universal_filter.py`**: Testes unitários para comprovar se um ajuste de filtro (como o Anti-Alucinação) resolve o problema das gravações de teste fornecidas.
+
+---
+
 ## ⚙️ Configuração Necessária
 
 **Variáveis de Ambiente (.env):**
@@ -346,10 +387,11 @@ HF_TOKEN=...                # Diarização (pyannote)
 | **processamento_lote.py** | 🔴 Diário | Processar lotes via terminal | CSV, Excel, pastas |
 | **worker_redis.py** | 🔴 Contínuo | Processar lotes via API (Docker) | Redis → result |
 | **ai_reviewer.py** | 🟡 Semanal | Insights gerenciais | Markdown executivo |
-| **reconstruir_rag.py** | 🟢 Mensal | Atualizar RAG | vector_store.json |
+| **reconstruir_rag.py** | 🟢 Mensal | Atualizar RAG | ChromaDB / vector_store.json |
 | **limpar_padroes_humanos.py** | 🟢 Trimestral | Limpeza qualidade | Quarentena + CSV |
 | **analisar_padroes_rag.py** | 🟡 Semanal | Auditoria RAG | Console stats |
 | **audit_cleanup.py** | 🟡 Semanal | Auditoria + limpeza integrada | CSV + quarentena |
+| **deploy_minikube.sh** | 🔵 Ad-hoc | Atualizar K8s / Deploy | Container Rollouts |
 | **stress_test.py** | 🔵 Ad-hoc | Teste de carga da API | Console stats |
 | **preparar_producao.sh** | 🔵 Release | Empacotar para produção | .zip limpo |
 | **auditoria_mudos.py** | 🔵 Ad-hoc | Debug mudos | Console table |
@@ -432,6 +474,26 @@ bash plataforma_api/scripts/preparar_producao.sh
 
 ---
 
+### 14. `scripts/limpeza_automatica.sh` 🧹
+
+**Propósito:** Garbage Collector (Rotina de Limpeza Automática). Previne a superlotação do disco da máquina excluindo áudios temporários e relatórios antigos.
+
+**Quando usar:**
+- Idealmente em ambiente de Produção ou Testes contínuos.
+- Deve ser configurado no Crontab da VM (`crontab -e`).
+
+**Limites de Execução:**
+- Áudios temporários (`/tmp/uploads`): Exclui arquivos com MAIS de **2 dias**
+- Relatórios gerados (`relatorios/`): Exclui arquivos com MAIS de **30 dias**
+- Logs textuais (`logs/` e `*.log` raiz): Exclui arquivos com MAIS de **15 dias**
+
+**Exemplo de agendamento no Crontab (Todos os dias às 03h00):**
+```bash
+0 3 * * * /bin/bash /caminho/para/meu_classificador/scripts/limpeza_automatica.sh >> /tmp/limpeza_classificador.log 2>&1
+```
+
+---
+
 ## ⚙️ Configuração Necessária
 
 **Variáveis de Ambiente (.env):**
@@ -452,5 +514,6 @@ API_SECRET_KEY=...          # Autenticação da API REST (X-API-Key)
 
 ---
 
-**Última atualização:** 23/02/2026 (v4.0)  
+**Última atualização:** 06/04/2026 (v4.2)  
 **Scripts documentados:** 13
+

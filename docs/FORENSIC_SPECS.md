@@ -1,6 +1,6 @@
-# Especificação Técnica: Módulo Forense de Análise de Áudio 🕵️‍♂️
+# Especificação Técnica: Módulo Forense de Análise de Áudio (v4.2) 🕵️‍♂️
 
-**Versão:** 1.1 (Universal)
+**Versão:** 4.2 (Produção)
 **Data:** 15/02/2026
 **Autor:** Antigravity (Google Deepmind)
 
@@ -72,6 +72,12 @@ A lógica prioriza a detecção humana, com mecanismos de segurança contra fals
 
 3.  **LLM com Dossiê:** O LLM recebe a transcrição + dados forenses + aviso de veto para decisão final.
 
+4.  **Segurança Pós-LLM (v4.2):**
+    - Se o LLM retornar "HUMANO" em áudios curtos:
+    - O sistema realiza um "Double-Check" Espectral.
+    - Se `spectral_machine_prob >= 0.30`, o veredicto humano é **ANULADO** e corrigido para **MÁQUINA**.
+    - Isso protege contra alucinações de modelos de linguagem em áudios de robôs com voz muito natural.
+
 ### Scores de Referência:
 - **Score ≤ -0.20**: HUMANO (Gatilho de Veto).
 - **Score ≥ 0.40**: ROBÔ (Confirmação).
@@ -86,3 +92,4 @@ A lógica prioriza a detecção humana, com mecanismos de segurança contra fals
 1. **Arquivo Curto (<10s):** Ignorado (Warning).
 2. **Arquivo ADPCM:** Auto-convertido via ffmpeg e reprocessado.
 3. **Arquivo Corrompido (0kb/Header Inválido):** Movido para `quarentena_erros`.
+
