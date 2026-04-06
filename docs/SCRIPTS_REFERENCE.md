@@ -146,6 +146,8 @@ Você pode ver arquivos em `src/` (como `rag_search.py`, `classifier_llm.py`).
 2. `limpar_padroes_humanos.py` (Operário) -> Usa...
 3. `src/forensic_analyzer.py` (Especialista) -> Analisa o áudio.
 
+> **Nota sobre `src/classifier_llm.py`:** Além do motor principal de classificação, este módulo possui um **Filtro de Densidade de Fala** *(v4.2)*. Ele intercepta áudios com duração > 10s e ≤ 4 palavras transcritas *antes* de enviar para a IA, evitando falsos positivos de HUMANO causados por alucinações do Whisper em longos períodos de silêncio. O veto forense (diarização de múltiplos falantes) desativa o filtro para preservar humanos genuinamente silenciosos.
+
 ---
 
 ### 5. `auditoria_mudos.py`
@@ -195,8 +197,11 @@ python3 scripts/ai_reviewer.py relatorios/resultado.csv --output relatorio_exec.
 - Análise de anomalias
 - Sugestões de ação imediata
 - Auditoria de amostras prioritárias (quais áudios ouvir)
+- **🔍 Seção 5 — Raio-X das Classificações HUMANO** *(v4.2)*: tabela completa com todos os casos classificados como HUMANO no lote, veredito individual (GENÚINO / SUSPEITO / FALSO POSITIVO PROVÁVEL) baseado em RMS, palavras e Score Forense, e diagnóstico forense de cada falso positivo detectado.
 
 **Requer:** GEMINI_API_KEY (usa Gemini 2.5 Flash)
+
+> **Nota de Arquitetura:** A Seção 5 é calculada localmente *antes* de chamar a IA — a classificação de risco (ALTO/MÉDIO/BAIXO) já é resolvida em Python e enviada como contexto no prompt, sem custo extra de tokens.
 
 ---
 
@@ -452,5 +457,5 @@ API_SECRET_KEY=...          # Autenticação da API REST (X-API-Key)
 
 ---
 
-**Última atualização:** 23/02/2026 (v4.0)  
+**Última atualização:** 06/04/2026 (v4.2)  
 **Scripts documentados:** 13

@@ -536,6 +536,41 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
              result["detalhes"] += f" [Auto-Correction: Padrão '{clean_text}' conhecido]"
              return self.normalize_result(result)
 
+        # ─────────────────────────────────────────────────────────────────────
+        # FILTRO DE DENSIDADE DE FALA (Anti-Alucinação por Silêncio Prolongado)
+        # Problema: Whisper alucina em áudios longos de silêncio/ruído de fundo.
+        # Exemplo real: 17.4s de chiado → transcrição "o que é isso?" (4 palavras)
+        # O forense detecta Score moderado (0.10) que não atinge o threshold de
+        # veto automático (0.3), então o LLM recebe a transcrição e vota HUMANO.
+        # Solução: se a duração é muito maior que a fala detectada, a transcrição
+        # é descartada como alucinação ANTES da IA ser consultada.
+        # Filtro: dur > 10s AND palavras <= 4 AND sem veto forense de humano real.
+        # O forensic_veto (True quando diarização detectou múltiplos falantes reais)
+        # protege chamadas humanas genuínas que ficaram em silêncio parcial.
+        # ─────────────────────────────────────────────────────────────────────
+        _palavras_count = len((result.get("transcricao") or "").split())
+        _dur_val = result.get("duracao", 0.0)
+        _rms_val = result.get("rms", 0.0)
+
+        if _dur_val > 10.0 and _palavras_count <= 4 and not forensic_veto:
+            print(f"   ⚠️ FILTRO DENSIDADE: Áudio {_dur_val:.1f}s com apenas "
+                  f"{_palavras_count} palavra(s) → Alucinação do ASR provável. Descartando transcrição.")
+
+            # Distingue CLIENTE MUDO (ruído de presença ~ativo) de LIGAÇÃO MUDA (silêncio total)
+            if 0.01 <= _rms_val < 0.07:
+                result["classificacao"] = "CLIENTE MUDO"
+                print(f"   → RMS {_rms_val:.4f} indica presença humana silenciosa → CLIENTE MUDO")
+            else:
+                result["classificacao"] = "LIGAÇÃO MUDA"
+                print(f"   → RMS {_rms_val:.4f} indica silêncio/ruído de linha → LIGAÇÃO MUDA")
+
+            result["detalhes"] += (
+                f" [FILTRO DENSIDADE: {_dur_val:.1f}s com {_palavras_count} palavra(s),"
+                f" transcrição descartada como alucinação do ASR (Score Forense={result.get('forensic_score', 'N/A')})]"
+            )
+            result["metodo"] = "Heurística (Filtro Densidade Fala)"
+            return self.normalize_result(result)
+        # ─────────────────────────────────────────────────────────────────────
 
         # Também verifica se foi classificado pelo RAG (detecta nos detalhes)
         detalhes_upper = result.get("detalhes", "").upper()
