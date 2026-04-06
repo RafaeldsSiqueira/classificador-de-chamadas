@@ -350,6 +350,18 @@ python3 scripts/reconstruir_rag.py
 
 ---
 
+## 🧰 Utilitários Auxiliares (Debug & Infraestrutura)
+
+Para não poluir o fluxo de trabalho principal, estes scripts menores são usados pontualmente durante desenvolvimento ou diagnóstico isolado:
+
+- **`organizar_arquivos_por_csv.py`**: Lê um relatório gerado e fisicamente move/copia os `.WAV` para pastas separadas por classificação (útil se o `--organize` do processamento paralelo falhou ou foi esquecido).
+- **`migrar_rag_para_chroma.py`**: Ferramenta de uso único para migrar padrões do antigo arquivo estático JSON para o banco de dados nativo do ChromaDB.
+- **`auditar_arquivo.py` / `diagnose_audio.py` / `simple_diagnose.py` / `teste_forense.py`**: Pequenos scripts de linha de comando para testar rapidamente uma única gravação. Eles imprimem no terminal os dados brutos de espectro, RMS e a resposta crua do LLM/Whisper para fins de troubleshooting acústico.
+- **`gerar_relatorio_final_humanos.py` / `listar_humanos_resgatados.py`**: Auxiliares voltados exclusivamente para extrair e compilar métricas dos áudios provenientes do fluxo da Quarentena de Humanos.
+- **`test_problematic_audios.py` / `verify_universal_filter.py`**: Testes unitários para comprovar se um ajuste de filtro (como o Anti-Alucinação) resolve o problema das gravações de teste fornecidas.
+
+---
+
 ## ⚙️ Configuração Necessária
 
 **Variáveis de Ambiente (.env):**
