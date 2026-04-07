@@ -5,7 +5,7 @@
 # ==============================================================================
 set -e
 
-echo "🚀 Iniciando Deploy Zero-Click do Classificador v4.1..."
+echo "🚀 Iniciando Deploy Zero-Click do Classificador v4.2..."
 
 # 1. Validação de Pré-requisitos Nativos
 if ! command -v docker &> /dev/null; then
