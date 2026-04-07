@@ -961,9 +961,27 @@ def show_rag_manager():
         st.markdown('<div class="rag-tab-card">', unsafe_allow_html=True)
         st.markdown('<div class="section-title" style="margin-bottom:16px;">Inserção Incremental na Base</div>', unsafe_allow_html=True)
 
+        # Tenta buscar padrões existentes
+        padroes_existentes = []
+        try:
+            res_p = requests.get(f"{API_URL}/v1/admin/rag/patterns", headers=api_headers(), timeout=5)
+            if res_p.status_code == 200:
+                padroes_existentes = sorted([p.get("padrao") or p.get("Padrao", "") for p in res_p.json().get("patterns", []) if p])
+        except:
+            pass
+
+        tipo_insercao = st.radio("Tipo de Ação", ["Reforçar Padrão Existente", "Criar Novo Padrão"], horizontal=True)
+        
         col_nome, col_cat = st.columns(2)
         with col_nome:
-            nome_padrao = st.text_input("Nome do Padrão", placeholder="Ex: ura_santander_nova")
+            if tipo_insercao == "Reforçar Padrão Existente":
+                if padroes_existentes:
+                    nome_padrao = st.selectbox("Selecione o Padrão", padroes_existentes)
+                else:
+                    st.warning("Nenhum padrão encontrado. Mude para 'Criar Novo Padrão'.")
+                    nome_padrao = ""
+            else:
+                nome_padrao = st.text_input("Nome do Novo Padrão", placeholder="Ex: ura_santander_nova")
         with col_cat:
             categoria = st.selectbox("Classificação Esperada", ["ATENDIMENTO DE MÁQUINA", "ANÚNCIO DE OPERADORA", "CLIENTE MUDO"])
             
@@ -974,16 +992,18 @@ def show_rag_manager():
             if nome_padrao and files_add:
                 with st.spinner("Enviando áudios e atualizando base..."):
                     try:
-                        files_data = [("files", (f.name, f.getvalue(), "audio/wav")) for f in files_add]
-                        data_form = {"nome_padrao": nome_padrao, "categoria": categoria}
-                        res = requests.post(f"{API_URL}/v1/admin/rag/add", headers=api_headers(), data=data_form, files=files_data, timeout=60)
+                        res = requests.post(f"{API_URL}/v1/admin/rag/add", headers=api_headers(), data=data_form, files=files_data, timeout=300)
                         if res.status_code == 200:
-                            st.success(f"{res.json().get('message')}")
-                            st.info("Lembre-se de realizar a Reconstrução Completa para consolidar o novo índice vetorial.")
+                            data = res.json()
+                            if data.get("status") == "success":
+                                st.success(f"{data.get('message')}")
+                                st.info("Padrão foi injetado imediatamente! Ele já está ativo e constará na lista de Padrões Ativos na próxima atualização da tela.")
+                            else:
+                                st.error(f"Falha ao injetar padrão: {data.get('message', 'Erro desconhecido')}")
                         else:
-                            st.error(f"Erro: {res.text}")
+                            st.error(f"Erro do Servidor HTTP {res.status_code}: {res.text}")
                     except Exception as e:
-                        st.error(f"Falha de conexão: {e}")
+                        st.error(f"Falha de conexão com a API: {e}")
             else:
                 st.error("Preencha o nome do padrão e selecione arquivos de áudio.")
 
@@ -1063,11 +1083,17 @@ def show_rag_manager():
                     try:
                         res = requests.post(f"{API_URL}/v1/admin/rag/rebuild", headers=api_headers(), timeout=300)
                         if res.status_code == 200:
-                            st.success("Base reconstruída com sucesso! Backup anterior preservado.")
-                            with st.expander("Ver Logs"):
-                                st.code(res.json().get("logs", "Sem logs."))
+                            data = res.json()
+                            if data.get("status") == "success":
+                                st.success("Base reconstruída ou ressincronizada com sucesso! Backup anterior preservado.")
+                                with st.expander("Ver Logs da Operação"):
+                                    st.code(data.get("logs", "Sem logs."))
+                            else:
+                                st.error(f"⚠️ Houve problemas na execução do script: {data.get('message')}")
+                                with st.expander("Ver Logs do Erro (Para Diagnóstico)"):
+                                    st.code(data.get("logs", "Sem logs detalhados."))
                         else:
-                            st.error(f"Erro: {res.text}")
+                            st.error(f"Erro HTTP {res.status_code}: {res.text}")
                     except Exception as e:
                         st.error(f"Falha: {e}")
 
@@ -1323,7 +1349,7 @@ def show_reports():
                     import subprocess
                     try:
                         result = subprocess.run(
-                            ["python3", "/app/src/generate_report.py", csv_path],
+                            ["python3", "/app/generate_report.py", csv_path],
                             capture_output=True, text=True, check=True
                         )
                         st.success("✅ Excel gerado com sucesso!")
