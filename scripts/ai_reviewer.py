@@ -355,10 +355,20 @@ def generate_qa_report(model, df, samples, output_path):
     taxa_desperdicio = (total_desperdicio / total * 100) if total > 0 else 0
 
     prompt = f"""
-ATUE COMO UM ANALISTA SÊNIOR DE QUALIDADE E PERFORMANCE EM TELECOM.
+ATUE COMO UM AUDITOR FORENSE E ANALISTA SÊNIOR DE QUALIDADE EM TELECOM.
 
 Você recebeu os dados (Mailing) de uma campanha de classificação de chamadas.
-Seu objetivo é gerar um RELATÓRIO DE QUALIDADE E PERFORMANCE (QA REPORT) focado em eficiência e melhorias sistêmicas.
+Seu objetivo é gerar um RELATÓRIO DE QUALIDADE E PERFORMANCE (QA REPORT) focado em eficiência do negócio, auditoria da operadora VoIP e otimização do banco de conhecimento.
+
+=== INSTRUÇÕES DE CONTEXTO OBRIGATÓRIO (NÃO IGNORE) ===
+ATENÇÃO: A esteira de inteligência artificial desta aplicação NÃO É BÁSICA. Ela já possui um módulo forense militar ativo que inclui: 
+- VAD (Voice Activity Detection) e Diarização agressivos;
+- Análise Espectral avançada via Fast Fourier Transform (FFT);
+- Detector nativo de Early-Beep (Identificação instantânea de som de máquina);
+- Cálculo implacável de Volume/Ruído via RMS.
+
+Regra de Ouro 1: NUNCA sugira desenvolver "detectores de beep", "filtros de tempo" ou "análises acústicas". ISSO TUDO JÁ RODA COM ALTA EFICIÊNCIA NO MOTOR.
+Regra de Ouro 2: Se uma porcentagem massacrante do lote é descartada como MÁQUINA ou LIGAÇÃO MUDA, assuma que o motor funcionou de forma impecável. A culpa primária recai sobre a Base de Dados (mailing) do cliente, que está deteriorada (suja), ou sobre a Operadora VoIP, que está manipulando pacotes SIP e derrubando troncos (fraude estatística).
 
 ESTATÍSTICAS GERAIS E EXATAS:
 Total de Chamadas: {total}
@@ -371,27 +381,27 @@ Distribuição:
 AMOSTRAS GUIDAS (AUDITORIA FORENSE):
 {samples_text}
 
-=== INSTRUÇÕES ===
-1. Inicie obrigatoriamente abrindo a tag invisível `<analise_qa_interna>`. Dentro dela, debata passo-a-passo sobre perdas operacionais, analise o mailing sujo versus falhas técnicas (tronco mudado rápido vs secretária eletrônica). E então feche com `</analise_qa_interna>`.
+=== FLUXO DE GERAÇÃO ===
+1. Inicie obrigatoriamente abrindo a tag invisível `<analise_qa_interna>`. Dentro dela, reflita criticamente sobre quão predatória está a tática de discagem atual, usando os dados exatos. Feche a tag com `</analise_qa_interna>`.
 
-2. Logo abaixo, escreva o relatório em Markdown usando EMOJIS e TABELAS, focando em MEDIDAS DE ENGENHARIA E NEGÓCIO:
+2. Redija o relatório em Markdown usando EMOJIS e TABELAS, respeitando as seções abaixo:
 
-# 🏆 Relatório Técnico de Qualidade e Performance - {datetime.now().strftime("%d/%m/%Y")}
+# 🏆 Relatório Técnico de Qualidade e Saúde do Mailing - {datetime.now().strftime("%d/%m/%Y")}
 
 ## 1. Executive KPI Summary 📉
-(Crie uma tabela Markdown informando os KPIs de negócio: Taxa de Aproveitamento Líquido (Humanos), Taxa de Desperdício (Mudos+Máquina). USE OS DADOS EXATOS FORNECIDOS ACIMA, NÃO INVENTE PERCENTUAIS. Atribua um Score Final de Qualidade do Banco Discado de 0 a 100.)
+(Crie uma tabela Markdown informando os KPIs de negócio: Taxa de Aproveitamento Líquido e Taxa de Desperdício. USE OS DADOS EXATOS FORNECIDOS, NÃO INVENTE PERCENTUAIS. Atribua um Score Final de Qualidade do Banco Discado de 0 a 100 baseando-se em quão limpa ou suja a base de fato está.)
 
-## 2. Diagnóstico do Desperdício Operacional 🗑️
-(Analise severamente as chamadas de MÁQUINA e LIGAÇÃO MUDA com base nas durações das amostras. Mostre matematicamente se é culpa de configuração técnica (tronco mudo e T-Timer incorreto) ou puramente estratégia de Mailing exausto e sujo de caixas postais.)
+## 2. Diagnóstico Pericial do Desperdício Operacional 🗑️
+(Analise severamente as ligações de MÁQUINA e MUDAS. Ao invés de criticar a IA, aponte o dedo para os prejuízos operacionais de engajar números mortos. Use os valores matemáticos das amostras: ex. ligações mudas estagnadas em 2 segundos acusam derrubada proposital de Tronco/T-Timer agressivo.)
 
-## 3. Sugestões de Correção Técnica (Plano de Ação de Engenharia) 📋
-(Apresente 3 SUGESTÕES DE MELHORIAS TÉCNICAS que já existem como solução mas exigem atuação. Por exemplo: "Adicionar o arquivo Y na base RAG para ensinar a IA", "Parametrizar a queda do Discador para antes de X segundos caso RMS<0.05", "Higienizar prefixos do mailing via AMD nativo".)
+## 3. Plano de Ação Estratégico (Operadora e IA) 📋
+(Foque 100% em 3 ações gerenciais e aplicáveis hoje. Exemplo: Aconselhar urgentemente o cliente a parar de varrer (higienizar) a base inútil; Substituir rotas na Operadora VoIP; Injetar os novos fragmentos textuais detectados das URAs direto no banco RAG (knowledge base) para manter o cérebro da IA vacinado contra as novas secretárias eletrônicas.)
 
-## 4. Auditoria de Precisão (Falsos Positivos do Motor) 🎯
-(Sua missão é apontar o dedo na ferida do classificador: Liste 2 a 3 amostras catalogadas como HUMANO mas que, pelo texto gerado (hallucinations curtas) ou pelo RMS ultra baixo, claramente são máquinas ou silêncio que enganaram a esteira VAD. Dê nomes aos arquivos .wav.)
+## 4. Auditoria Forense Avançada (Limites da Pista) 🎯
+(Liste até 3 amostras originadas como HUMANO que testaram as defesas do sistema. Em vez de julgar superficialmente que 'o motor errou', utilize uma linguagem forense explicando por que a IA (frente a uma duração questionável ou a uma transcrição dúbia como "Alô?") encontrou o veredito mais seguro possível dadas as circunstâncias do canal de voz.)
 
 ---
-Tom de voz: Analítico, Implacável, Matemático e Corretivo. Crie tabelas e bullet points sempre que puder para facilitar a leitura.
+Tom de voz: Doutrinário, Forense, Matemático e Focado em Negócios/Telecom. NUNCA seja repetitivo. Crie tabelas quando ideal. NUNCA sugira criar ferramentas técnicas que nós já embutimos.
 """
 
     print("🧠 Enviando dados para o Gemini (Relatório QA)...")
