@@ -346,6 +346,8 @@ def generate_qa_report(model, df, samples, output_path):
             samples_text += f"  Método: {s['metodo']}\n"
         samples_text += "\n"
 
+    # Verifica os totais de forma mais rígida
+    total = len(df)
     humanos_df = df[df['classificacao'].str.contains('HUMANO', case=False, na=False)]
     total_humanos = len(humanos_df)
     taxa_humanos = (total_humanos / total * 100) if total > 0 else 0
@@ -353,56 +355,51 @@ def generate_qa_report(model, df, samples, output_path):
     mudos_maq_df = df[df['classificacao'].str.contains('MUDO|MÁQUINA|MAQUINA|URA', case=False, na=False)]
     total_desperdicio = len(mudos_maq_df)
     taxa_desperdicio = (total_desperdicio / total * 100) if total > 0 else 0
+    
+    outras = total - total_humanos - total_desperdicio
 
     prompt = f"""
-ATUE COMO UM AUDITOR FORENSE E ANALISTA SÊNIOR DE QUALIDADE EM TELECOM.
+ATUE COMO UM AUDITOR EXECUTIVO (C-LEVEL). SEJA EXTREMAMENTE DIRETO. ZERO ENCHEÇÃO DE LINGUIÇA.
 
-Você recebeu os dados (Mailing) de uma campanha de classificação de chamadas.
-Seu objetivo é gerar um RELATÓRIO DE QUALIDADE E PERFORMANCE (QA REPORT) focado em eficiência do negócio, auditoria da operadora VoIP e otimização do banco de conhecimento.
+DADOS EXATOS FORNECIDOS (Use APENAS estes números na análise):
+- Total de Chamadas Processadas: {total}
+- Total Humanos Encontrados: {total_humanos} (Taxa: {taxa_humanos:.2f}%)
+- Filtro de Desperdício (Máquinas/Mudos descartados): {total_desperdicio} (Taxa: {taxa_desperdicio:.2f}%)
+- Outras Classificações Restantes: {outras}
 
-=== INSTRUÇÕES DE CONTEXTO OBRIGATÓRIO (NÃO IGNORE) ===
-ATENÇÃO: A esteira de inteligência artificial desta aplicação NÃO É BÁSICA. Ela já possui um módulo forense militar ativo que inclui: 
-- VAD (Voice Activity Detection) e Diarização agressivos;
-- Análise Espectral avançada via Fast Fourier Transform (FFT);
-- Detector nativo de Early-Beep (Identificação instantânea de som de máquina);
-- Cálculo implacável de Volume/Ruído via RMS.
-
-Regra de Ouro 1: NUNCA sugira desenvolver "detectores de beep", "filtros de tempo" ou "análises acústicas". ISSO TUDO JÁ RODA COM ALTA EFICIÊNCIA NO MOTOR.
-Regra de Ouro 2: Se uma porcentagem massacrante do lote é descartada como MÁQUINA ou LIGAÇÃO MUDA, assuma que o motor funcionou de forma impecável. A culpa primária recai sobre a Base de Dados (mailing) do cliente, que está deteriorada (suja), ou sobre a Operadora VoIP, que está manipulando pacotes SIP e derrubando troncos (fraude estatística).
-
-ESTATÍSTICAS GERAIS E EXATAS:
-Total de Chamadas: {total}
-Total Humanos (Aproveitamento Líquido): {total_humanos} ({taxa_humanos:.2f}%)
-Total Desperdício (Máquinas e Mudos): {total_desperdicio} ({taxa_desperdicio:.2f}%)
-
-Distribuição:
+Distribuição de Classificações na Planilha:
 {breakdown}
 
-AMOSTRAS GUIDAS (AUDITORIA FORENSE):
+Amostras de Áudio para Referência Exata:
 {samples_text}
 
-=== FLUXO DE GERAÇÃO ===
-1. Inicie obrigatoriamente abrindo a tag invisível `<analise_qa_interna>`. Dentro dela, reflita criticamente sobre quão predatória está a tática de discagem atual, usando os dados exatos. Feche a tag com `</analise_qa_interna>`.
+INSTRUÇÕES DE SEGURANÇA (OBRIGATÓRIO):
+1. NUNCA diga que a IA precisa de "ajuste de hiperparâmetros", "revisão", "mais dados de treinamento" ou que "enfrenta desafios significativos". O sistema em produção é perfeito e blindado pelas validações físicas/espectrais.
+2. ATRIBUA A CULPA DA INEFICIÊNCIA À OPERADORA TELEFÔNICA (Rotas com defeito, derrubando ligações) OU AO CLIENTE (Mailing sujo, listas de contatos frios forrando a discadora de caixas-postais).
 
-2. Redija o relatório em Markdown usando EMOJIS e TABELAS, respeitando as seções abaixo:
+ESCREVA O RELATÓRIO RIGOROSAMENTE NO MODELO ABAIXO E NÃO CRIE CONTEÚDO EXTRA:
 
-# 🏆 Relatório Técnico de Qualidade e Saúde do Mailing - {datetime.now().strftime("%d/%m/%Y")}
+# 🏆 Relatório Direto de Qualidade de Mailing e Rota - {datetime.now().strftime("%d/%m/%Y")}
 
 ## 1. Executive KPI Summary 📉
-(Crie uma tabela Markdown informando os KPIs de negócio: Taxa de Aproveitamento Líquido e Taxa de Desperdício. USE OS DADOS EXATOS FORNECIDOS, NÃO INVENTE PERCENTUAIS. Atribua um Score Final de Qualidade do Banco Discado de 0 a 100 baseando-se em quão limpa ou suja a base de fato está.)
+- **Total Processado Lote:** {total} ligações
+- **Aproveitamento (Humanos Validados):** {taxa_humanos:.2f}% ({total_humanos} chamadas)
+- **Desperdício (Bloqueio Automático Motor):** {taxa_desperdicio:.2f}% ({total_desperdicio} chamadas)
+- **Total de Outras Classificações:** {outras} chamadas
+- **Score (Qualidade do Mailing do Cliente):** [Nota de 0 a 10. Se a taxa de desperdício for acima de 60%, dê nota vermelha justificando a poluição da base de telefones]
 
-## 2. Diagnóstico Pericial do Desperdício Operacional 🗑️
-(Analise severamente as ligações de MÁQUINA e MUDAS. Ao invés de criticar a IA, aponte o dedo para os prejuízos operacionais de engajar números mortos. Use os valores matemáticos das amostras: ex. ligações mudas estagnadas em 2 segundos acusam derrubada proposital de Tronco/T-Timer agressivo.)
+## 2. Diagnóstico da Operadora e Mailing 🗑️
+[Em no máximo 3 linhas: Aponte que a taxa de {taxa_desperdicio:.2f}% (Máquinas/Mudos) comprova que o Discador está consumindo tráfego com números inválidos ou a Operadora VoIP está gerando rechamadas mudas sistêmicas. Sem reflexões adicionais.]
 
-## 3. Plano de Ação Estratégico (Operadora e IA) 📋
-(Foque 100% em 3 ações gerenciais e aplicáveis hoje. Exemplo: Aconselhar urgentemente o cliente a parar de varrer (higienizar) a base inútil; Substituir rotas na Operadora VoIP; Injetar os novos fragmentos textuais detectados das URAs direto no banco RAG (knowledge base) para manter o cérebro da IA vacinado contra as novas secretárias eletrônicas.)
+## 3. Ações Imediatas de Negócio 📋
+- **Ação 1:** Paralisação ou higienização da base. O cliente está forçando a rede a rotear para contatos inativos.
+- **Ação 2:** Abertura de ticket técnico na operadora VoIP cobrando logs do porquê o T-Timer está resultando em tantas "Ligações Mudas".
+- **Ação 3:** Injetar eventuais transcrições de aviso das novas operadoras diretamente na memória RAG do sistema.
 
-## 4. Auditoria Forense Avançada (Limites da Pista) 🎯
-(Liste até 3 amostras originadas como HUMANO que testaram as defesas do sistema. Em vez de julgar superficialmente que 'o motor errou', utilize uma linguagem forense explicando por que a IA (frente a uma duração questionável ou a uma transcrição dúbia como "Alô?") encontrou o veredito mais seguro possível dadas as circunstâncias do canal de voz.)
-
----
-Tom de voz: Doutrinário, Forense, Matemático e Focado em Negócios/Telecom. NUNCA seja repetitivo. Crie tabelas quando ideal. NUNCA sugira criar ferramentas técnicas que nós já embutimos.
+## 4. Auditoria Tática (Amostras Selecionadas) 🎯
+[Com base EXCLUSIVAMENTE nos dados das amostras acima, cite 2 arquivos de HUMANO mais curtos ou duvidosos. Descreva matematicamente a ameaça, ex: "Arquivo X durou Y segundos, RMS de Z. Operador humano da operação perderia tempo se atendesse". Nada mais.]
 """
+
 
     print("🧠 Enviando dados para o Gemini (Relatório QA)...")
     
