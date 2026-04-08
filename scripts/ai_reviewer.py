@@ -346,6 +346,8 @@ def generate_qa_report(model, df, samples, output_path):
             samples_text += f"  Método: {s['metodo']}\n"
         samples_text += "\n"
 
+    # Verifica os totais de forma mais rígida
+    total = len(df)
     humanos_df = df[df['classificacao'].str.contains('HUMANO', case=False, na=False)]
     total_humanos = len(humanos_df)
     taxa_humanos = (total_humanos / total * 100) if total > 0 else 0
@@ -353,46 +355,52 @@ def generate_qa_report(model, df, samples, output_path):
     mudos_maq_df = df[df['classificacao'].str.contains('MUDO|MÁQUINA|MAQUINA|URA', case=False, na=False)]
     total_desperdicio = len(mudos_maq_df)
     taxa_desperdicio = (total_desperdicio / total * 100) if total > 0 else 0
+    
+    outras = total - total_humanos - total_desperdicio
 
     prompt = f"""
-ATUE COMO UM ANALISTA SÊNIOR DE QUALIDADE E PERFORMANCE EM TELECOM.
+ATUE COMO UM EXTRATOR MATEMÁTICO IMPARCIAL. 
+SUA FUNÇÃO É APENAS GERAR UM DOCUMENTO ESTATÍSTICO CRU SOBRE O LOTE DE MAILING PROCESSADO.
+ESTE RELATÓRIO É UMA FERRAMENTA DE ESTUDO PARA O ANALISTA HUMANO.
 
-Você recebeu os dados (Mailing) de uma campanha de classificação de chamadas.
-Seu objetivo é gerar um RELATÓRIO DE QUALIDADE E PERFORMANCE (QA REPORT) focado em eficiência e melhorias sistêmicas.
+REGRAS DE CONDUTA (OBRIGATÓRIO E INEGOCIÁVEL):
+1. VOCÊ ESTÁ PROIBIDO DE DAR SUGESTÕES PARA O SISTEMA OU PARA O PROJETO.
+2. NUNCA utilize termos como "sugere que o sistema", "falsos positivos do motor", "revisar o algoritmo", "ineficiência do processo".
+3. A SUA TAREFA NÃO É ENCONTRAR ERROS NA APLICAÇÃO, MAS APRESENTAR A ESTATÍSTICA DO MAILING PARA O ANALISTA.
+4. NÃO GERE CADEIAS DE PENSAMENTO (Não crie tags como `<analise_qa_interna>`). Apenas entregue os dados frios.
 
-ESTATÍSTICAS GERAIS E EXATAS:
-Total de Chamadas: {total}
-Total Humanos (Aproveitamento Líquido): {total_humanos} ({taxa_humanos:.2f}%)
-Total Desperdício (Máquinas e Mudos): {total_desperdicio} ({taxa_desperdicio:.2f}%)
+DADOS EXATOS FORNECIDOS:
+- Volume Total: {total}
+- Aproveitamento (Humanos): {total_humanos} (Taxa: {taxa_humanos:.2f}%)
+- Desperdício da Base (Máquinas/Mudos): {total_desperdicio} (Taxa: {taxa_desperdicio:.2f}%)
+- Outras Classificações: {outras}
 
-Distribuição:
+Distribuição de Classificações na Planilha:
 {breakdown}
 
-AMOSTRAS GUIDAS (AUDITORIA FORENSE):
+Amostras Coletadas:
 {samples_text}
 
-=== INSTRUÇÕES ===
-1. Inicie obrigatoriamente abrindo a tag invisível `<analise_qa_interna>`. Dentro dela, debata passo-a-passo sobre perdas operacionais, analise o mailing sujo versus falhas técnicas (tronco mudado rápido vs secretária eletrônica). E então feche com `</analise_qa_interna>`.
+ESCREVA O RELATÓRIO ESTRITAMENTE NO FORMATO ABAIXO E NADA MAIS:
 
-2. Logo abaixo, escreva o relatório em Markdown usando EMOJIS e TABELAS, focando em MEDIDAS DE ENGENHARIA E NEGÓCIO:
+# 📊 Relatório Estatístico do Lote e Mailing - {datetime.now().strftime("%d/%m/%Y")}
 
-# 🏆 Relatório Técnico de Qualidade e Performance - {datetime.now().strftime("%d/%m/%Y")}
+## 1. Resumo de Conversão (KPIs de Tráfego) 📈
+- **Volume Total Roteado:** {total} chamadas
+- **Entregas Efetivas (Humanos):** {total_humanos} chamadas ({taxa_humanos:.2f}%)
+- **Rejeições da Base (Máquinas/Mudos):** {total_desperdicio} chamadas ({taxa_desperdicio:.2f}%)
+- **Outros Estágios:** {outras} chamadas
 
-## 1. Executive KPI Summary 📉
-(Crie uma tabela Markdown informando os KPIs de negócio: Taxa de Aproveitamento Líquido (Humanos), Taxa de Desperdício (Mudos+Máquina). USE OS DADOS EXATOS FORNECIDOS ACIMA, NÃO INVENTE PERCENTUAIS. Atribua um Score Final de Qualidade do Banco Discado de 0 a 100.)
+## 2. Detalhamento Estatístico do Desperdício da Base 🗑️
+[A partir dos dados de Distribuição, resuma matematicamente quem são os ofensores das {total_desperdicio} rechamadas. Liste os quantitativos absolutos (Máquinas = X, Mudos = Y). Encerre apontando estatisticamente o grau de exaustão/poluição da base testada. Sem opiniões ou sugestões, apenas métricas.]
 
-## 2. Diagnóstico do Desperdício Operacional 🗑️
-(Analise severamente as chamadas de MÁQUINA e LIGAÇÃO MUDA com base nas durações das amostras. Mostre matematicamente se é culpa de configuração técnica (tronco mudo e T-Timer incorreto) ou puramente estratégia de Mailing exausto e sujo de caixas postais.)
+## 3. Comportamento Anômalo de Rota (Cenários Mudos e Curtos) 🔇
+[Baseando-se estritamente nos tempos (segundos) das amostras coletadas categorizadas como MÁQUINA ou MUDO, apresente os fatos. Exemplo: 'As chamadas de classificação X interrompem o fluxo em Y segundos'. Indique que estes números são insumos técnicos para investigar a operadora VoIP ou tempos de resposta, sem opinar sobre algoritmos.]
 
-## 3. Sugestões de Correção Técnica (Plano de Ação de Engenharia) 📋
-(Apresente 3 SUGESTÕES DE MELHORIAS TÉCNICAS que já existem como solução mas exigem atuação. Por exemplo: "Adicionar o arquivo Y na base RAG para ensinar a IA", "Parametrizar a queda do Discador para antes de X segundos caso RMS<0.05", "Higienizar prefixos do mailing via AMD nativo".)
-
-## 4. Auditoria de Precisão (Falsos Positivos do Motor) 🎯
-(Sua missão é apontar o dedo na ferida do classificador: Liste 2 a 3 amostras catalogadas como HUMANO mas que, pelo texto gerado (hallucinations curtas) ou pelo RMS ultra baixo, claramente são máquinas ou silêncio que enganaram a esteira VAD. Dê nomes aos arquivos .wav.)
-
----
-Tom de voz: Analítico, Implacável, Matemático e Corretivo. Crie tabelas e bullet points sempre que puder para facilitar a leitura.
+## 4. Dossiê de Casos Limítrofes (Humanos/Incertezas) 🎯
+[Observe os casos classificados como HUMANO ou INCERTEZA IA nas amostras. Formate uma lista em bullet points com o NOME DO ARQUIVO, Duração e RMS. Evidencie se a transcrição é curta demais para uma fala normal ou se o RMS é excepcionalmente baixo. Apenas exponha essa matemática para decisão do analista, sem declarar categoricamente que é erro da máquina.]
 """
+
 
     print("🧠 Enviando dados para o Gemini (Relatório QA)...")
     
