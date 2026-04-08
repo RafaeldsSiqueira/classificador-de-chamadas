@@ -54,7 +54,7 @@ data/
 ### Coleção usada
 
 - **Nome:** `padroes_rag`
-- **Modelo de embedding:** `all-MiniLM-L6-v2` (384 dimensões)
+- **Modelo de embedding:** `paraphrase-multilingual-MiniLM-L12-v2` (384 dimensões, suporte nativo PT-BR)
 - **Métrica:** cosine similarity
 - **Threshold padrão de match:** 0.85
 
@@ -240,6 +240,72 @@ print(f'✅ {total} padrões exportados para backup.')
 # Reconstrói o ChromaDB a partir do backup JSON (em nova VM)
 python3 scripts/migrar_rag_para_chroma.py
 ```
+
+---
+
+### 🚨 Recuperação de Emergência — ChromaDB Inconsistente na VM
+
+> [!CAUTION]
+> Use este procedimento quando aparecer o erro `"Collection [UUID] does not exist"` nos resultados de classificação. Isso indica que o ChromaDB está com estado inconsistente (diretórios de segmentos órfãos ou SQLite vazio).
+
+**Causa:** O ChromaDB armazena a coleção no `chroma.sqlite3` E em diretórios UUID separados (segmentos HNSW). Se o SQLite for zerado durante um deploy mas os diretórios não forem (ou vice-versa), o banco quebra silenciosamente na inicialização e explode durante a query em produção.
+
+**One-liner de recuperação completa** (validado em produção — 07/04/2026):
+
+```bash
+# Detecta automaticamente o pod da API e reconstrói o ChromaDB do zero
+POD=$(kubectl get pods -n classificador --no-headers | grep api | grep Running | head -1 | awk '{print $1}')
+kubectl exec -it $POD -n classificador -- bash -c "
+rm -rf /app/data/chroma_db/* && 
+python3 -c \"import sys; sys.path.insert(0,'/app/src'); import json; from rag_search import RagSearchEngine; p=json.load(open('/app/data/vector_store.json')); rag=RagSearchEngine(); [rag.chunk_and_index(x.get('texto',''),x.get('padrao',''),x.get('classificacao',''),x.get('origem','json_migrado')) for x in p if x.get('texto') and x.get('padrao')]; print('Vetores:', rag.collection.count())\"
+"
+```
+
+O que esse comando faz:
+1. Encontra o pod da API em execução automaticamente
+2. Apaga todo o conteúdo de `chroma_db/` (SQLite + diretórios de segmentos)
+3. Usa o `rag_search.py` (com o modelo correto `paraphrase-multilingual-MiniLM-L12-v2`) para reindexar os 22 padrões do `vector_store.json`
+4. Imprime a contagem final de vetores (esperado: ~46 vetores para 22 padrões)
+
+**Verificar se o segundo pod também está OK** (ambos compartilham o mesmo PVC):
+
+```bash
+for POD in $(kubectl get pods -n classificador --no-headers | grep api | grep Running | awk '{print $1}'); do
+    echo -n "$POD → "
+    kubectl exec -it $POD -n classificador -- python3 -c "
+import sys; sys.path.insert(0,'/app/src')
+from rag_search import RagSearchEngine
+r = RagSearchEngine()
+print(f'Vetores: {r.collection.count() if not r._use_fallback else \"FALLBACK JSON\"}')" 2>&1 | tail -1
+done
+```
+
+**Resultado esperado:** `Vetores: 46` em todos os pods.
+
+> [!IMPORTANT]
+> Os **Workers** carregam o `RagSearchEngine` **uma vez na inicialização** e mantêm o estado em memória. Mesmo após reconstruir o ChromaDB nos pods da API, os workers continuarão usando o banco antigo/quebrado até serem reiniciados.
+
+**Passo final obrigatório — Reiniciar os workers:**
+
+```bash
+# Reinicia os workers para recarregarem o ChromaDB atualizado
+kubectl rollout restart deployment/classificador-worker -n classificador
+
+# Aguarda os novos pods subirem
+kubectl rollout status deployment/classificador-worker -n classificador
+
+# Confirma que os workers enxergam os 46 vetores
+for POD in $(kubectl get pods -n classificador --no-headers | grep worker | grep Running | awk '{print $1}'); do
+    echo -n "$POD → "
+    kubectl exec -it $POD -n classificador -- python3 -c "
+import sys; sys.path.insert(0,'/app/src')
+from rag_search import RagSearchEngine
+r = RagSearchEngine()
+print(f'Vetores: {r.collection.count() if not r._use_fallback else \"FALLBACK JSON\"}')" 2>&1 | tail -1
+done
+```
+
+Após isso, resubmeta as gravações que retornaram `ERRO` para reclassificação.
 
 ---
 

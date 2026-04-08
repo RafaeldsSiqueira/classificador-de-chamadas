@@ -60,7 +60,8 @@ Scripts de execução em lote.
 A lógica prioriza a detecção humana, com mecanismos de segurança contra falsos negativos em robôs:
 
 1.  **Pré-Análise:** Todo áudio > 10s passa pelo Forense *antes* do RAG.
-2.  **Mecanismo de Veto (Forensic Veto):**
+2.  **Mecanismo de Veto (Forensic Veto e Double-Check):**
+    - **Early Beep (v4.2):** Se um tom 100% puro for detectado nos primeiros 1.5s, o score forense ignora o resto e aplica logo de cara o **VETO SINTÉTICO ABSOLUTO (+1.0)**.
     - Se **Score ≤ -0.15**: O sistema aciona o **VETO FORENSE** (Humano).
     - **Smart Veto Cancellation (Novo):**
         - Se o áudio tem características espectrais de Robô ("Baixa Variância Tonal"), o sistema tentaria vetar.
@@ -72,11 +73,11 @@ A lógica prioriza a detecção humana, com mecanismos de segurança contra fals
 
 3.  **LLM com Dossiê:** O LLM recebe a transcrição + dados forenses + aviso de veto para decisão final.
 
-4.  **Segurança Pós-LLM (v4.2):**
-    - Se o LLM retornar "HUMANO" em áudios curtos:
-    - O sistema realiza um "Double-Check" Espectral.
-    - Se `spectral_machine_prob >= 0.30`, o veredicto humano é **ANULADO** e corrigido para **MÁQUINA**.
-    - Isso protege contra alucinações de modelos de linguagem em áudios de robôs com voz muito natural.
+4.  **Segurança Pós-LLM e Dupla Checagem (v4.2):**
+    - Se o sistema ou o LLM retornarem "HUMANO":
+    - O sistema SEMPRE realiza um "Double-Check" Espectral (independente do tamanho do áudio).
+    - Se um `has_early_beep` for verdadeiro, ou se `spectral_machine_prob >= 0.30`, o veredicto humano é explicitamente **ANULADO** e corrigido para **ATENDIMENTO_MAQUINA**.
+    - Isso protege contra alucinações de modelos de linguagem e RAGs fáceis em URAs avançadas.
 
 ### Scores de Referência:
 - **Score ≤ -0.20**: HUMANO (Gatilho de Veto).
