@@ -13,6 +13,8 @@ Sistema inteligente de roteamento e auditoria automática de chamadas telefônic
 
 🧠 **ChromaDB Nativo** - Banco vetorial persistente substitui o JSON legado (10x mais robusto e preciso)
 🛡️ **Guilhotina Temporal** - Áudios >= 15s com < 2 palavras transcritas são classificados como MÁQUINA automaticamente
+🚨 **Dupla Checagem Forense** - Toda transcrição avaliada como HUMANA passa por uma auditagem rígida e pode sofrer VETO MÁQUINA.
+🔊 **Beep Pré-Atendimento (Early Beep)** - Captura de tons sintéticos isolados nos primeiros 1.5s bloqueando falsos-positivos humanos.
 ⚖️ **Veto Forense Absoluto** - Score Forense tem poder de veto sobre a transcrição em casos ambíguos
 ⚡ **Nivelamento de Embeddings** - Dimensões padronizadas para 384 (MiniLM-L6-v2), eliminando Shape Mismatch
 🔧 **Smart RAG Guard** - Try/Except protege o worker contra falhas de dimensão do banco vetorial
@@ -214,6 +216,12 @@ Ideal para desenvolvedores que querem rodar scripts diretamente no terminal Pyth
 1.  `chmod +x scripts/deploy_minikube.sh`
 2.  `./scripts/deploy_minikube.sh`
 3.  **Benefícios:** Auto-scaling dos Workers Whisper (CPU/RAM) e roteamento via Ingress.
+
+> [!TIP]
+> **Acesso Remoto (VM):** Se estiver rodando o Minikube em uma VM remota, torne o painel visível para o seu navegador local com:
+> ```bash
+> kubectl port-forward --address 0.0.0.0 -n classificador svc/frontend-service 8501:8501
+> ```
 
 ---
 

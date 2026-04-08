@@ -702,8 +702,13 @@ def clear_records():
 def rebuild_rag():
     import subprocess
     try:
+        cwd_path = "/app" if os.path.exists("/app") else "."
+        script_path = "/app/scripts/reconstruir_rag.py" if os.path.exists("/app/scripts/reconstruir_rag.py") else "scripts/reconstruir_rag.py"
+        pasta_padroes = "/app/Audio de atendimento de padrão conhecido" if os.path.exists("/app/Audio de atendimento de padrão conhecido") else "Audio de atendimento de padrão conhecido"
+        
         result = subprocess.run(
-            ["python3", "/app/scripts/reconstruir_rag.py", "--modo", "auto"],
+            ["python3", script_path, "--modo", "auto", "--pasta", pasta_padroes],
+            cwd=cwd_path,
             capture_output=True, text=True, check=True
         )
         return {"status": "success", "message": "Base de Conhecimento Reconstruída com Sucesso!", "logs": result.stdout}
@@ -747,7 +752,9 @@ async def add_rag_pattern(
     try:
         # Formata o nome para virar um diretorio seguro
         safe_folder_name = nome_padrao.strip().replace(" ", "_")
-        dest_dir = f"/app/Audio de atendimento de padrão conhecido/{safe_folder_name}"
+        
+        base_dir = "/app/Audio de atendimento de padrão conhecido" if os.path.exists("/app/Audio de atendimento de padrão conhecido") else "Audio de atendimento de padrão conhecido"
+        dest_dir = f"{base_dir}/{safe_folder_name}"
         os.makedirs(dest_dir, exist_ok=True)
         
         for upload_file in files:
@@ -971,9 +978,24 @@ def reset_rag_base():
             metadata={"hnsw:space": "cosine", "hnsw:construction_ef": 200, "hnsw:M": 32},
         )
 
+        # AGORA É PRECISO ZERAR TAMBÉM O JSON, senão o script Incremental ressuscita os dados!
+        json_path = "/app/data/vector_store.json"
+        if os.path.exists(json_path):
+            try:
+                # Faz um último backup manual antes de aniquilar
+                import shutil
+                import json
+                shutil.copy(json_path, json_path + ".bkp_zerado")
+                # Zera o arquivo JSON original
+                with open(json_path, 'w', encoding='utf-8') as f:
+                    # Inicializando com array vazio para garantir que o _carregar_base_existente comece do zero real
+                    json.dump([], f)
+            except Exception as e_json:
+                print(f"Erro ao zerar o JSON: {e_json}")
+
         return {
             "status": "success",
-            "message": f"Base zerada com sucesso. {count_antes} vetores removidos. Execute a Reconstrução Completa para recriar.",
+            "message": f"Base COMPLETAMENTE zerada (Chroma e JSON). {count_antes} vetores removidos. Execute a Reconstrução Completa para recriar.",
         }
     except Exception as e:
         return {"status": "error", "message": str(e)}

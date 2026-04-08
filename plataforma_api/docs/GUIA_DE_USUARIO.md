@@ -227,25 +227,74 @@ print(f'✅ {client.get_collection(\"padroes_rag\").count()} padrões no ChromaD
 
 Ao rodar a aplicação através do Kubernetes (Minikube) na sua máquina virtual, a comunicação com a API é feita de forma interna. Para acessar a interface visual (Dashboard Streamlit), utilizamos um proxy via Docker (`socat`) que redireciona o tráfego da rede externa (VPN) para dentro do Kubernetes.
 
+> [!TIP]
+> **Acesso Rápido via Terminal (Port Forward):**
+> Se você precisar de um acesso temporário e rápido de fora da VM sem configurar proxies complexos, rode este comando no terminal da VM:
+> ```bash
+> kubectl port-forward --address 0.0.0.0 -n classificador svc/frontend-service 8501:8501
+> ```
+> Depois, acesse no navegador do seu PC: `http://<IP_DA_VM>:8501`
+
 Abaixo, detalhamos três opções para limitar e proteger quem pode acessar a aplicação.
 
 
-### Opção 1: Travar a porta EXCLUSIVAMENTE para a VPN (Recomendado e Fácil)
+### Opção 1: Travar a Porta e Usar Nginx Direto no Servidor (Profissional)
 
-Se a sua máquina virtual tem acesso à internet aberta (IP público) e também à VPN (ex: IP `172.28.20.70`), você não quer que a porta `8501` fique aberta para a internet, mas apenas para quem está conectado na VPN.
+Esta é a opção mais robusta e recomendada para ambientes onde a máquina virtual atua conectada a uma VPN corporativa (ex: IP `172.29.20.70`). A ideia é instalar um **Proxy Reverso Nativo (Nginx)** diretamente no Linux do Host (fora do Docker/Minikube) e vinculá-lo exclusivamente à placa de rede da VPN.
 
-Para resolver isso, exclua o container de proxy atual e recrie-o, "amarrando-o" especificamente ao IP da VPN:
+Dessa forma, a aplicação não fica exposta para a internet pública, mas atende aos usuários que chegam pela VPN de forma rápida e com suporte total a **WebSockets** (exigência do Streamlit).
 
+**Como fazer:**
+
+1. Certifique-se de que o Nginx do Linux está instalado:
 ```bash
-# 1. Para e deleta o proxy atual
-sudo docker rm -f vpn-proxy
-
-# 2. Recria escutando nativamente na placa da VPN (--network host)
-minikube_ip=$(minikube ip)
-sudo docker run -d --name vpn-proxy --restart unless-stopped --network host alpine/socat tcp-listen:8501,bind=172.29.20.70,fork,reuseaddr tcp:$minikube_ip:80
+sudo apt update && sudo apt install -y nginx
 ```
 
-**Efeito:** Se alguém tentar acessar através do IP público da máquina, a conexão será recusada pelo sistema operacional. A aplicação só estará disponível para quem digitar `http://172.28.20.70:8501` estando devidamente conectado à VPN corporativa. Dessa forma, a VM e os containers (API, Worker) mantêm o acesso absoluto à internet, mas a entrada (Dashboard) se blinda contra o tráfego público.
+2. Crie ou edite o arquivo de proxy reverso:
+```bash
+sudo nano /etc/nginx/conf.d/classificador.conf
+```
+
+3. Cole a configuração abaixo, substituindo `172.29.20.70` pelo IP real da sua máquina na VPN, e `192.168.49.2` pelo IP interno do seu servidor Minikube (digite `minikube ip` no terminal para descobrir):
+
+```nginx
+server {
+    listen 172.29.20.70:8501;
+    
+    location / {
+        proxy_pass http://192.168.49.2:80;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        
+        # OBRIGATÓRIO PARA O STREAMLIT (Conexão em Tempo Real)
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+}
+
+server {
+    listen 172.29.20.70:8000;
+    
+    location / {
+        proxy_pass http://192.168.49.2:30080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+}
+```
+
+4. Aplique as configurações e veja a mágica:
+```bash
+sudo rm -f /etc/nginx/sites-enabled/default
+sudo systemctl restart nginx
+```
+
+**Efeito:** Você agora tem dois acessos perfeitamente funcionais pela sua rede corporativa:
+*   `http://172.29.20.70:8501` → Acessa o Painel Web
+*   `http://172.29.20.70:8000/docs` → Acessa a Documentação da API (Swagger)
 
 ---
 

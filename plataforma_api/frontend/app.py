@@ -961,9 +961,27 @@ def show_rag_manager():
         st.markdown('<div class="rag-tab-card">', unsafe_allow_html=True)
         st.markdown('<div class="section-title" style="margin-bottom:16px;">Inserção Incremental na Base</div>', unsafe_allow_html=True)
 
+        # Tenta buscar padrões existentes
+        padroes_existentes = []
+        try:
+            res_p = requests.get(f"{API_URL}/v1/admin/rag/patterns", headers=api_headers(), timeout=5)
+            if res_p.status_code == 200:
+                padroes_existentes = sorted([p.get("padrao") or p.get("Padrao", "") for p in res_p.json().get("patterns", []) if p])
+        except:
+            pass
+
+        tipo_insercao = st.radio("Tipo de Ação", ["Reforçar Padrão Existente", "Criar Novo Padrão"], horizontal=True)
+        
         col_nome, col_cat = st.columns(2)
         with col_nome:
-            nome_padrao = st.text_input("Nome do Padrão", placeholder="Ex: ura_santander_nova")
+            if tipo_insercao == "Reforçar Padrão Existente":
+                if padroes_existentes:
+                    nome_padrao = st.selectbox("Selecione o Padrão", padroes_existentes)
+                else:
+                    st.warning("Nenhum padrão encontrado. Mude para 'Criar Novo Padrão'.")
+                    nome_padrao = ""
+            else:
+                nome_padrao = st.text_input("Nome do Novo Padrão", placeholder="Ex: ura_santander_nova")
         with col_cat:
             categoria = st.selectbox("Classificação Esperada", ["ATENDIMENTO DE MÁQUINA", "ANÚNCIO DE OPERADORA", "CLIENTE MUDO"])
             

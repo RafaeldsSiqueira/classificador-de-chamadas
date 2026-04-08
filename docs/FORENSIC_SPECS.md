@@ -1,8 +1,10 @@
-# Especificação Técnica: Módulo Forense de Análise de Áudio (v4.2) 🕵️‍♂️
+# Especificação Técnica: Módulo Forense de Análise de Áudio (v4.5) 🕵️‍♂️
 
-**Versão:** 4.2 (Produção)
-**Data:** 15/02/2026
+**Versão:** 4.5 (Produção)
+**Data:** 08/04/2026
 **Autor:** Antigravity (Google Deepmind)
+
+> 📄 **Nota técnica detalhada das mudanças v4.5:** [`TECHNICAL_NOTE_FORENSIC_BARRIERS_v4.5.md`](./TECHNICAL_NOTE_FORENSIC_BARRIERS_v4.5.md)
 
 ## 1. Visão Geral
 O Módulo Forense (agora **Universal**) atua como a primeira linha de defesa para qualquer áudio acima de 10 segundos. Seu objetivo é **VETAR** classificações automáticas de robô caso detecte características humanas inegáveis (ex: diálogo, interrupções, espectro rico), garantindo que o RAG ou regras simples não descartem leads valiosos.
@@ -60,7 +62,8 @@ Scripts de execução em lote.
 A lógica prioriza a detecção humana, com mecanismos de segurança contra falsos negativos em robôs:
 
 1.  **Pré-Análise:** Todo áudio > 10s passa pelo Forense *antes* do RAG.
-2.  **Mecanismo de Veto (Forensic Veto):**
+2.  **Mecanismo de Veto (Forensic Veto e Double-Check):**
+    - **Early Beep (v4.2):** Se um tom 100% puro for detectado nos primeiros 1.5s, o score forense ignora o resto e aplica logo de cara o **VETO SINTÉTICO ABSOLUTO (+1.0)**.
     - Se **Score ≤ -0.15**: O sistema aciona o **VETO FORENSE** (Humano).
     - **Smart Veto Cancellation (Novo):**
         - Se o áudio tem características espectrais de Robô ("Baixa Variância Tonal"), o sistema tentaria vetar.
@@ -72,16 +75,17 @@ A lógica prioriza a detecção humana, com mecanismos de segurança contra fals
 
 3.  **LLM com Dossiê:** O LLM recebe a transcrição + dados forenses + aviso de veto para decisão final.
 
-4.  **Segurança Pós-LLM (v4.2):**
-    - Se o LLM retornar "HUMANO" em áudios curtos:
-    - O sistema realiza um "Double-Check" Espectral.
-    - Se `spectral_machine_prob >= 0.30`, o veredicto humano é **ANULADO** e corrigido para **MÁQUINA**.
-    - Isso protege contra alucinações de modelos de linguagem em áudios de robôs com voz muito natural.
+4.  **Segurança Pós-LLM e Dupla Checagem (v4.2):**
+    - Se o sistema ou o LLM retornarem "HUMANO":
+    - O sistema SEMPRE realiza um "Double-Check" Espectral (independente do tamanho do áudio).
+    - Se um `has_early_beep` for verdadeiro, ou se `spectral_machine_prob >= 0.30`, o veredicto humano é explicitamente **ANULADO** e corrigido para **ATENDIMENTO_MAQUINA**.
+    - Isso protege contra alucinações de modelos de linguagem e RAGs fáceis em URAs avançadas.
 
-### Scores de Referência:
-- **Score ≤ -0.20**: HUMANO (Gatilho de Veto).
-- **Score ≥ 0.40**: ROBÔ (Confirmação).
-- **Entre -0.20 e 0.40**: Zona Neutra (Decisão via LLM).
+### Scores de Referência (v4.5 — atualizados):
+- **Score ≤ -0.15**: HUMANO (Gatilho de Veto Humano).
+- **Score +0.05 a +0.35**: SUSPEITA DE MÁQUINA — Veto Combinado/Físico pós-LLM ativado.
+- **Score ≥ +0.35**: ROBÔ (Veto Forte — bypass LLM).
+- **Entre -0.15 e +0.05**: Zona Neutra — decisão via LLM com dossiê forense completo.
 
 ## 6. Otimizações de Performance (v3.7)
 1. **FFmpeg Pipes:** Conversão de áudio via memória (stdout), eliminando I/O de disco para arquivos ADPCM.

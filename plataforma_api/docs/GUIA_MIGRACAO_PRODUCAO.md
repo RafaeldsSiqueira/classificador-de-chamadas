@@ -193,7 +193,11 @@ A partir da **v4.1**, o sistema suporta orquestração via Kubernetes para alta 
    chmod +x scripts/deploy_minikube.sh
    ./scripts/deploy_minikube.sh
    ```
-5. Para detalhes técnicos de cada manifesto, leia: `plataforma_api/k8s/README.md`.
+5. **Acesso Remoto (VM):** Se o seu servidor for uma VM remota, torne o Painel visível para o seu navegador local com:
+   ```bash
+   kubectl port-forward --address 0.0.0.0 -n classificador svc/frontend-service 8501:8501
+   ```
+6. Para detalhes técnicos de cada manifesto, leia: `plataforma_api/k8s/README.md`.
 
 ---
 

@@ -65,6 +65,11 @@ def analyze_file(file_path, classifier, diarizer):
             result["spectral_flatness"] = spectral["flatness_mean"]
             result["spectral_centroid_std"] = spectral.get("centroid_std", 0)
         
+        # 1.5 Detecção de Beep Inicial
+        has_early_beep, early_beep_val = detect_early_beep(path_to_analyze)
+        if has_early_beep:
+            result["has_early_beep"] = True
+
         # 2. Diarização (Comportamental)
         num_speakers = 0
         turns = 0
@@ -99,7 +104,7 @@ def analyze_file(file_path, classifier, diarizer):
 
         # 4. Cálculo do Score Forense
         score, details = compute_forensic_score(
-            overlap_ratio, turns, spectral, num_speakers, transcricao, is_likely_human_dialogue
+            overlap_ratio, turns, spectral, num_speakers, transcricao, is_likely_human_dialogue, has_early_beep
         )
         result["score_sintetico"] = score
 
@@ -151,6 +156,44 @@ def analyze_file(file_path, classifier, diarizer):
                 logging.warning(f"Erro ao remover temp: {e}")
 
     return result
+
+def detect_early_beep(audio_path, duration_limit=1.5):
+    """
+    Inspeciona os primeiros 1.5s do áudio em busca de picos puros (beeps de máquina/URA).
+    """
+    try:
+        y, sr = librosa.load(audio_path, duration=duration_limit)
+        if len(y) == 0:
+            return False, 0.0
+
+        rms = librosa.feature.rms(y=y)[0]
+        max_rms = np.max(rms) if len(rms) > 0 else 0.0
+        if max_rms < 0.02:  
+            return False, 0.0
+
+        fourier = np.fft.fft(y)
+        freqs = np.fft.fftfreq(len(y))
+        magnitude = np.abs(fourier)
+
+        valid_indices = np.where(abs(freqs * sr) > 50)[0]
+        mean_val = np.mean(magnitude[valid_indices]) if len(valid_indices) > 0 else 0.0
+
+        peak_idx = np.argmax(magnitude)
+        peak_freq = abs(freqs[peak_idx] * sr)
+        peak_val = magnitude[peak_idx]
+
+        is_tone_freq = 400 < peak_freq < 1500
+        is_prominent = peak_val > (mean_val * 80)
+        is_loud_enough = peak_val > 5.0 
+
+        if is_tone_freq and is_prominent and is_loud_enough:
+            logging.info(f"🚨 Beep Inicial DETECTADO! Freq: {peak_freq:.0f}Hz, Força: {peak_val:.2f}")
+            return True, peak_freq
+
+    except Exception as e:
+        logging.warning(f"Falha ao detectar beep inicial em {audio_path}: {e}")
+    
+    return False, 0.0
 
 def analyze_spectral_features(audio_path, duration_limit=10):
     """
@@ -307,11 +350,11 @@ Responda APENAS em JSON válido:
     
     return "INCERTO", "LLM indisponível"
 
-def compute_forensic_score(overlap_ratio, turns, spectral, num_speakers, transcricao, is_likely_human_dialogue):
+def compute_forensic_score(overlap_ratio, turns, spectral, num_speakers, transcricao, is_likely_human_dialogue, has_early_beep=False):
     """
     Calcula o Score Sintético baseando-se em:
     - Comportamento (Overlap/Turnos)
-    - Física (Espectral)
+    - Física (Espectral e Beep Auxiliar)
     - Semântica (Keywords)
     - Metadata (Falantes)
     
@@ -332,6 +375,11 @@ def compute_forensic_score(overlap_ratio, turns, spectral, num_speakers, transcr
         # Overlap moderado é sinal de INTERRUPÇÃO HUMANA (Peso reduzido para não confundir com ruído de URA)
         score -= 0.15
         details.append(f"Overlap {overlap_ratio:.1%} (Interrupção Humana)")
+
+    # B.0 Beep Veto Adicional (Física Tonal Inicial)
+    if has_early_beep:
+        score += 1.0 # VETO SINTÉTICO ABSOLUTO
+        details.append("VETO SINTÉTICO (Beep Puro Pré-Atendimento)")
 
     # B. Análise Espectral (Física)
     if spectral:

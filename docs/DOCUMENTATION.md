@@ -1,7 +1,7 @@
-# Documentação do Classificador de Chamadas v3.4 - Whisper + RAG + Forense
+# Documentação do Classificador de Chamadas v4.2 - ChromaDB + Forense Universal
 
-**Última atualização:** 14/02/2026  
-**Versão:** 3.4 (Análise Forense Multi-Camadas + Community-1)
+**Última atualização:** 07/04/2026  
+**Versão:** 4.2 (ChromaDB Persistente + Veto Forense Absoluto)
 
 Este projeto implementa um sistema híbrido e robusto para classificação de chamadas telefônicas, combinando Processamento de Sinal (DSP), Inteligência Artificial Local (Whisper Medium), RAG (Retrieval Augmented Generation) e LLM em Nuvem (Google Gemini com fallback para Groq/Llama3), agora com **Processamento Paralelo Real**.
 
@@ -94,6 +94,24 @@ O sistema classifica automaticamente gravações de chamadas telefônicas em **6
 │    • Organização automática em pastas                      │
 └─────────────────────────────────────────────────────────────┘
 ```
+
+---
+
+## ✨ Novidades da Versão 4.2
+
+### 1. ChromaDB Nativo & Plataforma RAG Visual
+O antigo banco de vetores em JSON (`vector_store.json`) foi descontinuado devido a limitações de concorrência e corrupção de dados. Em seu lugar:
+- **ChromaDB Nativo:** Banco de dados vetorial de nível empresarial.
+- **Auto-Healing de Dimensões:** Padronização forçada dos vetores para 384 dimensões (`all-MiniLM-L6-v2`) solucionando o famoso erro de *Shape Mismatch*.
+- **Painel Administrativo (`Streamlit`):** Toda gestão de conhecimento (adicionar/remover áudios) ocorre via interface visual.
+
+### 2. Dupla Checagem Forense de Curto-Circuito (Early Beep)
+Uma brecha descoberta permitia que robôs muito breves (2 a 5s) imitando humanos ("se você dissesse o nome...") convencessem a IA. Para blindar isso:
+- **Beep Pré-Atendimento:** Uma nova técnica forense foca exclusivamente nos **primeiros 1.5s** buscando osciladores contínuos.
+- **Double-Check Obrigatório:** TODO áudio considerado "HUMANO" pela Inteligência Artificial é retido. Se a física (Early Beep ou Espectro) apontar comportamento sintético (`Score >= 0.30` ou `Veto Sintético Absoluto`), a decisão é explícita e irrevogavelmente convertida para **ATENDIMENTO DE MÁQUINA**.
+
+### 3. Guilhotina Temporal
+Áudios longos (≥ 15s) contendo um nível altíssimo de silêncio e menos de 2 palavras decifradas sofrem uma **Guilhotina Temporal**, assumindo que nenhum ser humano normal permaneceria em silêncio passivo por tanto tempo no início da chamada, convertendo a classe automaticamente.
 
 ---
 
@@ -438,6 +456,12 @@ python3 main.py \
   --organize
 ```
 
+> [!TIP]
+> **Acesso Remoto (VM):** Se estiver rodando o sistema em uma VM remota (AWS, GCP, DigitalOcean), torne o Painel visível para o seu navegador local com:
+> ```bash
+> kubectl port-forward --address 0.0.0.0 -n classificador svc/frontend-service 8501:8501
+> ```
+
 **Opções Úteis:**
 *   `--pasta "..."`: Caminho da pasta com os áudios (obrigatório).
 *   `--organize`: Move os arquivos para subpastas por categoria (opcional, mas recomendado).
@@ -656,6 +680,13 @@ clf = SmartCallClassifier()  # Vai baixar medium automaticamente
 ---
 
 ## 📝 Changelog
+
+### v4.2 (Abril 2026) - RAG Turbo, Db Persistente & Dupla Checagem Forense
+
+✨ **Novidades:**
+- **ChromaDB Nativo:** Banco vetorial persistente muito mais seguro substitui o antigo sistema Json RAG.
+- **Painel RAG Visual:** Interface administrativa pelo Streamlit Web para controle de conhecimento IA.
+- **Dupla Checagem Compulsória:** Veto Forense em camadas. Todos os audios avaliados como HUMANO são filtrados e anulados se possuírem `Beep Pré-Atendimento` (Nos 1.5s).
 
 ### v3.8 (16/02/2026) - Tira-Teima Integrado
 - 🧠 **Tira-Teima Automático**: Integração da lógica de resgate de falsos negativos diretamente no `limpar_padroes_humanos.py`.
