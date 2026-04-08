@@ -346,14 +346,25 @@ def generate_qa_report(model, df, samples, output_path):
             samples_text += f"  Método: {s['metodo']}\n"
         samples_text += "\n"
 
+    humanos_df = df[df['classificacao'].str.contains('HUMANO', case=False, na=False)]
+    total_humanos = len(humanos_df)
+    taxa_humanos = (total_humanos / total * 100) if total > 0 else 0
+
+    mudos_maq_df = df[df['classificacao'].str.contains('MUDO|MÁQUINA|MAQUINA|URA', case=False, na=False)]
+    total_desperdicio = len(mudos_maq_df)
+    taxa_desperdicio = (total_desperdicio / total * 100) if total > 0 else 0
+
     prompt = f"""
 ATUE COMO UM ANALISTA SÊNIOR DE QUALIDADE E PERFORMANCE EM TELECOM.
 
 Você recebeu os dados (Mailing) de uma campanha de classificação de chamadas.
 Seu objetivo é gerar um RELATÓRIO DE QUALIDADE E PERFORMANCE (QA REPORT) focado em eficiência e melhorias sistêmicas.
 
-ESTATÍSTICAS GERAIS:
+ESTATÍSTICAS GERAIS E EXATAS:
 Total de Chamadas: {total}
+Total Humanos (Aproveitamento Líquido): {total_humanos} ({taxa_humanos:.2f}%)
+Total Desperdício (Máquinas e Mudos): {total_desperdicio} ({taxa_desperdicio:.2f}%)
+
 Distribuição:
 {breakdown}
 
@@ -368,7 +379,7 @@ AMOSTRAS GUIDAS (AUDITORIA FORENSE):
 # 🏆 Relatório Técnico de Qualidade e Performance - {datetime.now().strftime("%d/%m/%Y")}
 
 ## 1. Executive KPI Summary 📉
-(Crie uma tabela Markdown estimando os KPIs de negócio: Taxa de Aproveitamento Líquido (Humanos), Taxa de Desperdício (Mudos+Máquina). Atribua um Score Final de Qualidade do Banco Discado de 0 a 100.)
+(Crie uma tabela Markdown informando os KPIs de negócio: Taxa de Aproveitamento Líquido (Humanos), Taxa de Desperdício (Mudos+Máquina). USE OS DADOS EXATOS FORNECIDOS ACIMA, NÃO INVENTE PERCENTUAIS. Atribua um Score Final de Qualidade do Banco Discado de 0 a 100.)
 
 ## 2. Diagnóstico do Desperdício Operacional 🗑️
 (Analise severamente as chamadas de MÁQUINA e LIGAÇÃO MUDA com base nas durações das amostras. Mostre matematicamente se é culpa de configuração técnica (tronco mudo e T-Timer incorreto) ou puramente estratégia de Mailing exausto e sujo de caixas postais.)

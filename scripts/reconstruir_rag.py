@@ -24,10 +24,10 @@ class RAGBuilder:
         print("Carregando Whisper...")
         self.whisper = WhisperModel("small", device="cpu", compute_type="int8")
         
-        # Sentence Transformers (Local)
+        # Sentence Transformers (Local) - ALINHADO COM O rag_search.py
         print("Configurando Sentence Transformers (Local)...")
-        # all-MiniLM-L6-v2 é rápido e eficiente para RAG (384 dims)
-        self.embedding_model = SentenceTransformer("all-MiniLM-L6-v2")
+        self.embedding_model = SentenceTransformer("paraphrase-multilingual-MiniLM-L12-v2")
+        self.dim_esperada = 384
         print("✅ Embeddings Locais prontos!")
         
         self.rag_data = []
@@ -39,7 +39,22 @@ class RAGBuilder:
             try:
                 with open(json_path, 'r', encoding='utf-8') as f:
                     self.rag_data = json.load(f)
+                
                 print(f"📦 Base existente carregada: {len(self.rag_data)} padrões na memória externa!")
+                
+                # Validação e Correção de Embeddings Legados (Evita o Inconsistent Dimensions no Chroma)
+                corrigidos = 0
+                for item in self.rag_data:
+                    vec = item.get("embedding", [])
+                    # Se não tem embedding, tem tamanho errado, ou vamos forçar recálculo por segurança
+                    # O text pode existir e a gente gera um novo na hora para parear com o modelo atual
+                    if not vec or len(vec) != self.dim_esperada:
+                        if item.get("texto"):
+                            item["embedding"] = self.gerar_embedding(item["texto"])
+                            corrigidos += 1
+                if corrigidos > 0:
+                    print(f"🔧 Recalculados {corrigidos} embeddings (incompatibilidade com modelo atual detectada).")
+                    
             except Exception as e:
                 print(f"⚠️ Erro ao carregar base existente (iniciando do zero): {e}")
     
@@ -298,12 +313,14 @@ if __name__ == "__main__":
     if args.modo == 'manual':
         modo_interativo()
     else:
-        if not os.path.exists(args.pasta):
-            print(f"❌ Pasta não encontrada: {args.pasta}")
-            sys.exit(1)
-        
         builder = RAGBuilder()
-        builder.construir_de_pasta(args.pasta)
+        
+        if not os.path.exists(args.pasta):
+            print(f"⚠️ Pasta de áudios não encontrada: {args.pasta}")
+            print("⚠️ Reconstruindo o banco de alta performance (ChromaDB) apenas a partir do backup JSON existente...")
+        else:
+            builder.construir_de_pasta(args.pasta)
+        
         builder.salvar(args.output)
         
         print("\n" + "="*70)

@@ -741,19 +741,20 @@ def rollback_rag():
 
 @app.post("/v1/admin/rag/add", tags=["Admin"],
          summary="Adicionar Padrão RAG Dinamicamente",
-         description="Cria a pasta correspondente e injeta os arquivos WAV como amostra do Novo Padrão.")
+         description="Cria a pasta correspondente e injeta automaticamente os arquivos WAV na base vetorial.")
 async def add_rag_pattern(
     nome_padrao: str = Form(..., description="Nome único para este Padrão de IA"),
-    categoria: str = Form(..., description="Tipo de Pessoalidade (Desuso prático mas ideal de tracking)"), 
+    categoria: str = Form(..., description="Tipo de Pessoalidade"), 
     files: list[UploadFile] = File(...)
 ):
     import os
     import shutil
+    import subprocess
     try:
         # Formata o nome para virar um diretorio seguro
         safe_folder_name = nome_padrao.strip().replace(" ", "_")
         
-        base_dir = "/app/Audio de atendimento de padrão conhecido" if os.path.exists("/app/Audio de atendimento de padrão conhecido") else "Audio de atendimento de padrão conhecido"
+        base_dir = "/app/Audio de atendimento de padrão conhecido" if os.path.exists("/app") else "Audio de atendimento de padrão conhecido"
         dest_dir = f"{base_dir}/{safe_folder_name}"
         os.makedirs(dest_dir, exist_ok=True)
         
@@ -762,7 +763,19 @@ async def add_rag_pattern(
             with open(file_path, "wb") as buffer:
                 shutil.copyfileobj(upload_file.file, buffer)
                 
-        return {"status": "success", "message": f"{len(files)} áudios registrados no padrão '{safe_folder_name}' com sucesso! Não esqueça de Reconstruir a Base."}
+        # AGORA ACIONAMOS A RECONSTRUÇÃO INCREMENTAL IMEDIATAMENTE
+        cwd_path = "/app" if os.path.exists("/app") else "."
+        script_path = "/app/scripts/reconstruir_rag.py" if os.path.exists("/app/scripts/reconstruir_rag.py") else "scripts/reconstruir_rag.py"
+        
+        subprocess.run(
+            ["python3", script_path, "--modo", "auto", "--pasta", base_dir],
+            cwd=cwd_path,
+            capture_output=True, text=True, check=True
+        )
+                
+        return {"status": "success", "message": f"{len(files)} áudios registrados e injetados na base ChromaDB '{safe_folder_name}' com sucesso!"}
+    except subprocess.CalledProcessError as e:
+        return {"status": "error", "message": f"Arquivos salvos, mas erro ao injetar na base: {e.stderr}"}
     except Exception as e:
          return {"status": "error", "message": f"Erro inesperado: {str(e)}"}
          

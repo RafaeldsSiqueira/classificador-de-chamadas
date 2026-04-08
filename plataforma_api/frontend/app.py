@@ -992,16 +992,18 @@ def show_rag_manager():
             if nome_padrao and files_add:
                 with st.spinner("Enviando áudios e atualizando base..."):
                     try:
-                        files_data = [("files", (f.name, f.getvalue(), "audio/wav")) for f in files_add]
-                        data_form = {"nome_padrao": nome_padrao, "categoria": categoria}
-                        res = requests.post(f"{API_URL}/v1/admin/rag/add", headers=api_headers(), data=data_form, files=files_data, timeout=60)
+                        res = requests.post(f"{API_URL}/v1/admin/rag/add", headers=api_headers(), data=data_form, files=files_data, timeout=300)
                         if res.status_code == 200:
-                            st.success(f"{res.json().get('message')}")
-                            st.info("Lembre-se de realizar a Reconstrução Completa para consolidar o novo índice vetorial.")
+                            data = res.json()
+                            if data.get("status") == "success":
+                                st.success(f"{data.get('message')}")
+                                st.info("Padrão foi injetado imediatamente! Ele já está ativo e constará na lista de Padrões Ativos na próxima atualização da tela.")
+                            else:
+                                st.error(f"Falha ao injetar padrão: {data.get('message', 'Erro desconhecido')}")
                         else:
-                            st.error(f"Erro: {res.text}")
+                            st.error(f"Erro do Servidor HTTP {res.status_code}: {res.text}")
                     except Exception as e:
-                        st.error(f"Falha de conexão: {e}")
+                        st.error(f"Falha de conexão com a API: {e}")
             else:
                 st.error("Preencha o nome do padrão e selecione arquivos de áudio.")
 
@@ -1081,11 +1083,17 @@ def show_rag_manager():
                     try:
                         res = requests.post(f"{API_URL}/v1/admin/rag/rebuild", headers=api_headers(), timeout=300)
                         if res.status_code == 200:
-                            st.success("Base reconstruída com sucesso! Backup anterior preservado.")
-                            with st.expander("Ver Logs"):
-                                st.code(res.json().get("logs", "Sem logs."))
+                            data = res.json()
+                            if data.get("status") == "success":
+                                st.success("Base reconstruída ou ressincronizada com sucesso! Backup anterior preservado.")
+                                with st.expander("Ver Logs da Operação"):
+                                    st.code(data.get("logs", "Sem logs."))
+                            else:
+                                st.error(f"⚠️ Houve problemas na execução do script: {data.get('message')}")
+                                with st.expander("Ver Logs do Erro (Para Diagnóstico)"):
+                                    st.code(data.get("logs", "Sem logs detalhados."))
                         else:
-                            st.error(f"Erro: {res.text}")
+                            st.error(f"Erro HTTP {res.status_code}: {res.text}")
                     except Exception as e:
                         st.error(f"Falha: {e}")
 
