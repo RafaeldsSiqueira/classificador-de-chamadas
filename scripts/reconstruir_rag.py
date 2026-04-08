@@ -31,6 +31,17 @@ class RAGBuilder:
         print("✅ Embeddings Locais prontos!")
         
         self.rag_data = []
+        self._carregar_base_existente()
+        
+    def _carregar_base_existente(self, json_path="data/vector_store.json"):
+        """Carrega dados já existentes no RAG para que a reconstrução seja INCREMENTAL"""
+        if os.path.exists(json_path):
+            try:
+                with open(json_path, 'r', encoding='utf-8') as f:
+                    self.rag_data = json.load(f)
+                print(f"📦 Base existente carregada: {len(self.rag_data)} padrões na memória externa!")
+            except Exception as e:
+                print(f"⚠️ Erro ao carregar base existente (iniciando do zero): {e}")
     
     def transcrever_audio(self, audio_path):
         """Transcreve áudio usando Whisper"""
@@ -53,7 +64,12 @@ class RAGBuilder:
     
     def processar_pasta_padrao(self, padrao_path, padrao_nome):
         """Processa todos os áudios de um padrão"""
-        print(f"\n📁 Processando padrão: {padrao_nome}")
+        # Verifica se o padrão já existe na memória para pular transcrição pesada
+        if any(item.get('padrao') == padrao_nome for item in self.rag_data):
+            print(f"   ⏭️  Padrão '{padrao_nome}' já existente. Pulando transcrição...")
+            return True
+            
+        print(f"\n📁 Processando NOVO padrão: {padrao_nome}")
         
         audios = [f for f in os.listdir(padrao_path) if f.endswith('.WAV')]
         print(f"   Encontrados: {len(audios)} áudios")
@@ -78,13 +94,18 @@ class RAGBuilder:
             
             embedding = self.gerar_embedding(texto_combinado)
             if embedding:
-                self.rag_data.append({
+                novo_item = {
                     'padrao': padrao_nome,
                     'texto': texto_combinado,
                     'embedding': embedding,
                     'origem': 'audios_organizados'
-                })
-                print(f"   ✅ Padrão adicionado ao RAG!")
+                }
+                
+                # Substitui se já existe, ou mescla
+                self.rag_data = [item for item in self.rag_data if item.get('padrao') != padrao_nome]
+                self.rag_data.append(novo_item)
+                
+                print(f"   ✅ Padrão adicionado/atualizado ao RAG!")
                 time.sleep(0.5)  # Rate limiting
                 return True
         
@@ -127,14 +148,19 @@ class RAGBuilder:
         
         embedding = self.gerar_embedding(texto_exemplo)
         if embedding:
-            self.rag_data.append({
+            novo_item = {
                 'padrao': padrao_nome,
                 'texto': texto_exemplo,
                 'embedding': embedding,
                 'classificacao': classificacao,
                 'origem': 'manual'
-            })
-            print(f"   ✅ Padrão adicionado!")
+            }
+            
+            # Sobrescreve padrão do mesmo nome se já existir, mantendo os demais
+            self.rag_data = [item for item in self.rag_data if item.get('padrao') != padrao_nome]
+            self.rag_data.append(novo_item)
+            
+            print(f"   ✅ Padrão adicionado/atualizado!")
             return True
         else:
             print(f"   ❌ Falha ao gerar embedding")
@@ -209,14 +235,9 @@ def modo_interativo():
     print("="*70)
     print("\nDigite 'sair' a qualquer momento para finalizar\n")
     
-    # Carrega RAG existente se houver
-    if os.path.exists('data/vector_store.json'):
-        try:
-            with open('data/vector_store.json', 'r') as f:
-                builder.rag_data = json.load(f)
-            print(f"✅ RAG existente carregado ({len(builder.rag_data)} padrões)")
-        except:
-            print("⚠️  RAG existente não pôde ser carregado (começando do zero)")
+    # Base já foi carregada no __init__ do Builder!
+    if len(builder.rag_data) > 0:
+         print(f"✅ Trabalhando de forma INCRMENTAL. Sua base tem {len(builder.rag_data)} padrões.")
     
     while True:
         print("\n" + "-"*70)
@@ -277,12 +298,14 @@ if __name__ == "__main__":
     if args.modo == 'manual':
         modo_interativo()
     else:
-        if not os.path.exists(args.pasta):
-            print(f"❌ Pasta não encontrada: {args.pasta}")
-            sys.exit(1)
-        
         builder = RAGBuilder()
-        builder.construir_de_pasta(args.pasta)
+        
+        if not os.path.exists(args.pasta):
+            print(f"⚠️ Pasta de áudios não encontrada: {args.pasta}")
+            print("⚠️ Reconstruindo o banco de alta performance (ChromaDB) apenas a partir do backup JSON existente...")
+        else:
+            builder.construir_de_pasta(args.pasta)
+        
         builder.salvar(args.output)
         
         print("\n" + "="*70)

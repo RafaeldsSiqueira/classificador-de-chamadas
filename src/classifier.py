@@ -366,14 +366,18 @@ class CallClassifier:
                 return None, None
 
     def detect_silence(self, y, threshold=0.005):
+        if len(y) == 0:
+            return True, 0.0
         rms = librosa.feature.rms(y=y)[0]
         media_rms = np.mean(rms)
         return media_rms < threshold, media_rms
 
     def detect_beep(self, y, sr):
+        if len(y) == 0:
+            return False, 0.0
         # Calcula RMS local para garantir que não é apenas ruído de fundo em silêncio
         rms = librosa.feature.rms(y=y)[0]
-        max_rms = np.max(rms)
+        max_rms = np.max(rms) if len(rms) > 0 else 0.0
         
         # Se o volume máximo for muito baixo, não pode ser um beep de atendimento válido
         # Aumentando limiar de 0.02 para 0.05
@@ -386,8 +390,8 @@ class CallClassifier:
         magnitude = np.abs(fourier)
         
         # Ignora frequências muito baixas (DC component, rumble) para cálculo da média
-        valid_indices = np.where(abs(freqs * sr) > 50)
-        mean_val = np.mean(magnitude[valid_indices])
+        valid_indices = np.where(abs(freqs * sr) > 50)[0]
+        mean_val = np.mean(magnitude[valid_indices]) if len(valid_indices) > 0 else 0.0
         
         peak_idx = np.argmax(magnitude)
         peak_freq = abs(freqs[peak_idx] * sr)
@@ -504,8 +508,8 @@ class CallClassifier:
             "is_beep": False # Campo explícito para beep
         }
 
-        if y is None:
-            result["detalhes"] = "Falha ao carregar arquivo"
+        if y is None or len(y) == 0:
+            result["detalhes"] = "Falha ao carregar arquivo ou áudio vazio"
             return result
 
         # 1. Detectar Ligação Muda (Silêncio Absoluto/Baixo RMS)
@@ -523,20 +527,24 @@ class CallClassifier:
             classification = "LIGAÇÃO MUDA"
             detalhes = f"Silêncio Técnico (Sem áudio) - RMS: {rms_val:.5f}"
             force_machine = False
+            has_valid_speech = False
             
             if rms_val > 0.001: # Reduzi threshold para tentar pegar sussurros de linha
-                # Tenta transcrever para salvar Voicemail Baixo
+                # Tenta transcrever para salvar Voicemail Baixo ou Fala Baixa
                 try:
                     # 1. Tentativa Padrão (VAD Ativado) - Evita alucinações e ruído
                     text_low = self.transcribe(file_path, use_vad=True)
                     
                     # 2. Tentativa de Resgate (Mode Rescue) - Se VAD filtrou tudo
                     if not text_low:
-                         # print("   ⚠️  VAD filtrou tudo. Tentando resgate sem VAD...")
                          text_low = self.transcribe(file_path, use_vad=False)
 
                     if text_low:
-                        # Verifica keywords de resgate
+                        # Temos fala legítima identificada pelo Whisper!
+                        has_valid_speech = True
+                        result["transcricao"] = text_low
+                        
+                        # Verifica keywords de resgate de Voicemail
                         voicemail_keywords = [
                             "deixe", "recado", "mensagem", "caixa postal", 
                             "sinal", "bip", "beep", "encaminhada", "gravada", 
@@ -551,11 +559,26 @@ class CallClassifier:
                             classification = "ATENDIMENTO DE MÁQUINA"
                             detalhes = f"Voicemail de baixo volume detectado - RMS: {rms_val:.5f}"
                             force_machine = True
-                            result["transcricao"] = text_low
+                        else:
+                            print(f"   🗣️  Fala válida detectada em baixo volume (RMS: {rms_val:.5f}): '{text_low}'. Avançando para análise RAG.")
                 except Exception as e:
                     print(f"Erro ao transcrever baixo volume: {e}")
 
-            if not force_machine:
+            if force_machine:
+                 # Se foi resgatado EXPRESSAMENTE como máquina, retorna direto (atalho)
+                 result["classificacao"] = classification
+                 result["detalhes"] = detalhes
+                 result["metodo"] = "Heurística (Resgate Low RMS)"
+                 return self.normalize_result(result)
+                 
+            elif has_valid_speech:
+                 # Tem fala, mas não é voicemail óbvio.
+                 # Não devemos classificar como "LIGAÇÃO MUDA". 
+                 # Cancelamos a flag is_silence para ele passar livre pelo funil abaixo e chegar no LLM/RAG!
+                 is_silence = False
+                 
+            else:
+                # Não teve fala NENHUMA (nem force_machine nem valid_speech) e o RMS é super baixo.
                 if rms_val < 0.002:
                     result["classificacao"] = "LIGAÇÃO MUDA"
                     result["metodo"] = "Regra"
@@ -563,19 +586,13 @@ class CallClassifier:
                     result["candidato_rag"] = True
                     result["detalhes"] = f"Silêncio Técnico (Sem áudio) - RMS: {rms_val:.5f}"
                 else:
-                    # RMS muito baixo (0.002-0.01) - também é ligação muda se não salvou acima
+                    # RMS muito baixo (0.002-0.01)
                     result["classificacao"] = "LIGAÇÃO MUDA"
                     result["metodo"] = "Regra"
                     result["origem_conhecida"] = False
                     result["candidato_rag"] = True
                     result["detalhes"] = f"Áudio mínimo/ruído (Sem fala inteligível) - RMS: {rms_val:.5f} - Dur: {duration:.1f}s"
                 return self.normalize_result(result)
-            else:
-                 # Se foi resgatado como máquina, deixa seguir o fluxo ou retorna direto
-                 result["classificacao"] = classification
-                 result["detalhes"] = detalhes
-                 result["metodo"] = "Heurística (Resgate Low RMS)"
-                 return self.normalize_result(result)
         
         if is_silence:
             # NOVA LÓGICA DE DURAÇÃO E RMS (Refinada v3.0)
@@ -622,10 +639,17 @@ class CallClassifier:
         if is_beep:
             beep_details = f"Beep detectado: {freq:.1f}Hz"
 
-        # 3. Transcrever - SEMPRE transcreve, independente do RMS
-        text = self.transcribe(file_path, use_vad=True)
-        result["transcricao"] = text
-        result["transcricao_original"] = text # Mantém original para auditoria mesmo se filtrado
+        # 3. Transcrever - SEMPRE transcreve, independente do RMS, a menos que já tenha sido transcrito no resgate
+        use_vad_flag = not is_beep
+        text = result.get("transcricao", "")
+        if not text:
+            # Primeira transcrição (se não passou pelo rescue block)
+            text = self.transcribe(file_path, use_vad=use_vad_flag)
+            result["transcricao"] = text
+            result["transcricao_original"] = text # Mantém original para auditoria mesmo se filtrado
+        else:
+            # Já tinha sido transcrita no bloco Low RMS e salva em result["transcricao"]
+            result["transcricao_original"] = text 
         
         # MELHORIA: Normaliza variações ortográficas ANTES de qualquer análise
         text_normalized = text.lower().strip()
