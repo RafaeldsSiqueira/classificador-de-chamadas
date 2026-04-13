@@ -359,45 +359,46 @@ def generate_qa_report(model, df, samples, output_path):
     outras = total - total_humanos - total_desperdicio
 
     prompt = f"""
-ATUE COMO UM AUDITOR EXECUTIVO (C-LEVEL). SEJA EXTREMAMENTE DIRETO. ZERO ENCHEÇÃO DE LINGUIÇA.
+ATUE COMO UM EXTRATOR MATEMÁTICO IMPARCIAL. 
+SUA FUNÇÃO É APENAS GERAR UM DOCUMENTO ESTATÍSTICO CRU SOBRE O LOTE DE MAILING PROCESSADO.
+ESTE RELATÓRIO É UMA FERRAMENTA DE ESTUDO PARA O ANALISTA HUMANO.
 
-DADOS EXATOS FORNECIDOS (Use APENAS estes números na análise):
-- Total de Chamadas Processadas: {total}
-- Total Humanos Encontrados: {total_humanos} (Taxa: {taxa_humanos:.2f}%)
-- Filtro de Desperdício (Máquinas/Mudos descartados): {total_desperdicio} (Taxa: {taxa_desperdicio:.2f}%)
-- Outras Classificações Restantes: {outras}
+REGRAS DE CONDUTA (OBRIGATÓRIO E INEGOCIÁVEL):
+1. VOCÊ ESTÁ PROIBIDO DE DAR SUGESTÕES PARA O SISTEMA OU PARA O PROJETO.
+2. NUNCA utilize termos como "sugere que o sistema", "falsos positivos do motor", "revisar o algoritmo", "ineficiência do processo".
+3. A SUA TAREFA NÃO É ENCONTRAR ERROS NA APLICAÇÃO, MAS APRESENTAR A ESTATÍSTICA DO MAILING PARA O ANALISTA.
+4. NÃO GERE CADEIAS DE PENSAMENTO (Não crie tags como `<analise_qa_interna>`). Apenas entregue os dados frios.
+
+DADOS EXATOS FORNECIDOS:
+- Volume Total: {total}
+- Aproveitamento (Humanos): {total_humanos} (Taxa: {taxa_humanos:.2f}%)
+- Desperdício da Base (Máquinas/Mudos): {total_desperdicio} (Taxa: {taxa_desperdicio:.2f}%)
+- Outras Classificações: {outras}
 
 Distribuição de Classificações na Planilha:
 {breakdown}
 
-Amostras de Áudio para Referência Exata:
+Amostras Coletadas:
 {samples_text}
 
-INSTRUÇÕES DE SEGURANÇA (OBRIGATÓRIO):
-1. NUNCA diga que a IA precisa de "ajuste de hiperparâmetros", "revisão", "mais dados de treinamento" ou que "enfrenta desafios significativos". O sistema em produção é perfeito e blindado pelas validações físicas/espectrais.
-2. ATRIBUA A CULPA DA INEFICIÊNCIA À OPERADORA TELEFÔNICA (Rotas com defeito, derrubando ligações) OU AO CLIENTE (Mailing sujo, listas de contatos frios forrando a discadora de caixas-postais).
+ESCREVA O RELATÓRIO ESTRITAMENTE NO FORMATO ABAIXO E NADA MAIS:
 
-ESCREVA O RELATÓRIO RIGOROSAMENTE NO MODELO ABAIXO E NÃO CRIE CONTEÚDO EXTRA:
+# 📊 Relatório Estatístico do Lote e Mailing - {datetime.now().strftime("%d/%m/%Y")}
 
-# 🏆 Relatório Direto de Qualidade de Mailing e Rota - {datetime.now().strftime("%d/%m/%Y")}
+## 1. Resumo de Conversão (KPIs de Tráfego) 📈
+- **Volume Total Roteado:** {total} chamadas
+- **Entregas Efetivas (Humanos):** {total_humanos} chamadas ({taxa_humanos:.2f}%)
+- **Rejeições da Base (Máquinas/Mudos):** {total_desperdicio} chamadas ({taxa_desperdicio:.2f}%)
+- **Outros Estágios:** {outras} chamadas
 
-## 1. Executive KPI Summary 📉
-- **Total Processado Lote:** {total} ligações
-- **Aproveitamento (Humanos Validados):** {taxa_humanos:.2f}% ({total_humanos} chamadas)
-- **Desperdício (Bloqueio Automático Motor):** {taxa_desperdicio:.2f}% ({total_desperdicio} chamadas)
-- **Total de Outras Classificações:** {outras} chamadas
-- **Score (Qualidade do Mailing do Cliente):** [Nota de 0 a 10. Se a taxa de desperdício for acima de 60%, dê nota vermelha justificando a poluição da base de telefones]
+## 2. Detalhamento Estatístico do Desperdício da Base 🗑️
+[A partir dos dados de Distribuição, resuma matematicamente quem são os ofensores das {total_desperdicio} rechamadas. Liste os quantitativos absolutos (Máquinas = X, Mudos = Y). Encerre apontando estatisticamente o grau de exaustão/poluição da base testada. Sem opiniões ou sugestões, apenas métricas.]
 
-## 2. Diagnóstico da Operadora e Mailing 🗑️
-[Em no máximo 3 linhas: Aponte que a taxa de {taxa_desperdicio:.2f}% (Máquinas/Mudos) comprova que o Discador está consumindo tráfego com números inválidos ou a Operadora VoIP está gerando rechamadas mudas sistêmicas. Sem reflexões adicionais.]
+## 3. Comportamento Anômalo de Rota (Cenários Mudos e Curtos) 🔇
+[Baseando-se estritamente nos tempos (segundos) das amostras coletadas categorizadas como MÁQUINA ou MUDO, apresente os fatos. Exemplo: 'As chamadas de classificação X interrompem o fluxo em Y segundos'. Indique que estes números são insumos técnicos para investigar a operadora VoIP ou tempos de resposta, sem opinar sobre algoritmos.]
 
-## 3. Ações Imediatas de Negócio 📋
-- **Ação 1:** Paralisação ou higienização da base. O cliente está forçando a rede a rotear para contatos inativos.
-- **Ação 2:** Abertura de ticket técnico na operadora VoIP cobrando logs do porquê o T-Timer está resultando em tantas "Ligações Mudas".
-- **Ação 3:** Injetar eventuais transcrições de aviso das novas operadoras diretamente na memória RAG do sistema.
-
-## 4. Auditoria Tática (Amostras Selecionadas) 🎯
-[Com base EXCLUSIVAMENTE nos dados das amostras acima, cite 2 arquivos de HUMANO mais curtos ou duvidosos. Descreva matematicamente a ameaça, ex: "Arquivo X durou Y segundos, RMS de Z. Operador humano da operação perderia tempo se atendesse". Nada mais.]
+## 4. Dossiê de Casos Limítrofes (Humanos/Incertezas) 🎯
+[Observe os casos classificados como HUMANO ou INCERTEZA IA nas amostras. Formate uma lista em bullet points com o NOME DO ARQUIVO, Duração e RMS. Evidencie se a transcrição é curta demais para uma fala normal ou se o RMS é excepcionalmente baixo. Apenas exponha essa matemática para decisão do analista, sem declarar categoricamente que é erro da máquina.]
 """
 
 

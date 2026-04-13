@@ -1,0 +1,31 @@
+# Base Imagem focada em tamanho reduzido e tempo de boot (Debian based)
+FROM python:3.11-slim
+
+# Configuração Padrão Python Performance / Docker
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+# Passo 1: Instala dependências de SO cruciais
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    libsndfile1 \
+    wget \
+    && rm -rf /var/lib/apt/lists/*
+
+# Criação do Requirements em linha + ONNX Runtime adicionado para a Camada 3 + Gunicorn p/ workers
+RUN echo "fastapi[all]>=0.100.0\nuvicorn[standard]>=0.23.0\npydantic>=2.0.0\nscipy>=1.11.0\nnumpy>=1.24.0\nlibrosa>=0.10.0\nonnxruntime>=1.15.0\ngunicorn>=21.2.0" > requirements-thd.txt
+
+# Passo 2: Instalar camada python
+RUN pip install --no-cache-dir -r requirements-thd.txt
+
+# Passo 3: Baixando O modelo da Camada 3 (SileroVAD ONNX Lite)
+RUN mkdir -p /app/model && \
+    wget -qO /app/model/silero_vad.onnx https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx
+
+# Passo 4: Copiando módulo "src" da branch THD
+COPY src/ /app/src/
+
+# Passo 5: Inicialização Multi-Process via Gunicorn + Uvicorn Workers
+CMD ["gunicorn", "src.main:app", "--workers", "4", "--worker-class", "uvicorn.workers.UvicornWorker", "--bind", "0.0.0.0:8000"]

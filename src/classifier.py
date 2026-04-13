@@ -1112,6 +1112,17 @@ class CallClassifier:
                     result["transcricao"] = "[Beep detectado - Sem fala]"
                 else:
                     result["transcricao"] = "[Sem fala capturada pelo VAD]"
+            
+            # Normalização rigorosa para categorias vindas da IA
+            if "MAQUINA" in cat or "MÁQUINA" in cat:
+                result["classificacao"] = "IA: ATENDIMENTO DE MÁQUINA" if str(result.get("classificacao", "")).startswith("IA:") else "ATENDIMENTO DE MÁQUINA"
+            elif "HUMANO" in cat:
+                result["classificacao"] = "IA: ATENDIMENTO HUMANO" if str(result.get("classificacao", "")).startswith("IA:") else "ATENDIMENTO HUMANO"
+            elif "LIGAÇÃO MUDA" in cat or "LIGACAO MUDA" in cat or "FALHA" in cat or "REJEIÇÃO" in cat:
+                result["classificacao"] = "IA: LIGAÇÃO MUDA" if str(result.get("classificacao", "")).startswith("IA:") else "LIGAÇÃO MUDA"
+            elif "CLIENTE MUDO" in cat:
+                result["classificacao"] = "IA: CLIENTE MUDO" if str(result.get("classificacao", "")).startswith("IA:") else "CLIENTE MUDO"
+                
             return result
         # Detectar tipo de beep (toque vs caixa‑postal)
         if result.get("is_beep"):
