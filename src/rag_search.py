@@ -319,16 +319,19 @@ class RagSearchEngine:
         return result
 
     def _search_chroma(self, text: str, threshold: float, n_results: int = 3) -> Tuple[Optional[Dict], float]:
-        if self.collection is None or self.collection.count() == 0:
-            return None, 0.0
-
-        enriched_text = self.chunker.build_rich_representation(text)
-
-        query_vec = self.get_embedding(enriched_text)
-        if not query_vec:
+        if self.collection is None:
             return None, 0.0
 
         try:
+            if self.collection.count() == 0:
+                return None, 0.0
+
+            enriched_text = self.chunker.build_rich_representation(text)
+            query_vec = self.get_embedding(enriched_text)
+            
+            if not query_vec:
+                return None, 0.0
+
             actual_n = min(n_results, self.collection.count())
             results = self.collection.query(
                 query_embeddings=[query_vec],
@@ -336,7 +339,11 @@ class RagSearchEngine:
                 include=["documents", "metadatas", "distances"],
             )
         except Exception as e:
-            logger.error(f"RAG: Erro na query ChromaDB: {e}")
+            # Em caso de erro (ex: coleção deletada), tenta recarregar ou retorna nulo pacificamente
+            try:
+                self._load_kb()
+            except:
+                pass
             return None, 0.0
 
         if not results["ids"] or not results["ids"][0]:
@@ -352,7 +359,7 @@ class RagSearchEngine:
             if score > best_score:
                 best_score = score
                 if score >= threshold:
-                    meta = results["metadatas"][0][i]
+                    meta = results["metadatas"][0][i] or {}
                     doc = results["documents"][0][i]
                     best_match = {
                         "padrao": meta.get("padrao", ""),

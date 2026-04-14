@@ -10,18 +10,20 @@ from typing import Literal, Tuple, Dict, Any
 try:
     import onnxruntime as ort
     # Verifica caminhos possíveis (se via fastAPI/src ou raiz scripts/)
-    onnx_path_1 = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "model", "silero_vad.onnx")
-    onnx_path_2 = "model/silero_vad.onnx"
+    base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    onnx_path_1 = os.path.join(base_dir, "model", "silero_vad.onnx")
+    onnx_path_2 = "/app/model/silero_vad.onnx"
     
     sess_options = ort.SessionOptions()
     sess_options.intra_op_num_threads = 1
     sess_options.inter_op_num_threads = 1
     
-    if os.path.exists(onnx_path_1):
-        VAD_SESSION = ort.InferenceSession(onnx_path_1, sess_options=sess_options, providers=["CPUExecutionProvider"])
-    elif os.path.exists(onnx_path_2):
+    if os.path.exists(onnx_path_2):
         VAD_SESSION = ort.InferenceSession(onnx_path_2, sess_options=sess_options, providers=["CPUExecutionProvider"])
+    elif os.path.exists(onnx_path_1):
+        VAD_SESSION = ort.InferenceSession(onnx_path_1, sess_options=sess_options, providers=["CPUExecutionProvider"])
     else:
+        print(f"❌ MODEL NOT FOUND! Checked {onnx_path_2} and {onnx_path_1}")
         # Permite iniciar na ausência do modelo com fallback silencioso para STUB de 500ms
         VAD_SESSION = None
 except Exception as e:
@@ -107,9 +109,16 @@ def layer_3_onset_detection(audio_buffer: np.ndarray, sr: int) -> float:
     if VAD_SESSION is None:
         return 500.0 # Stub default
         
-    chunk_size = int(sr * 0.032) # 256
+    # SileroVAD V5 ONNX behaves significantly better at 16000Hz natively
+    if sr != 16000:
+        import librosa
+        audio_buffer = librosa.resample(y=audio_buffer, orig_sr=sr, target_sr=16000)
+        sr = 16000
+        
+    chunk_size = int(sr * 0.032) # 512 para 16kHz
     
-    # Tensores de estado Silero V4 (geralmente [2,1,64])
+    # Tensores de estado (Suporta Silero V4 ou V5)
+    state = np.zeros((2, 1, 128), dtype=np.float32)
     h = np.zeros((2, 1, 64), dtype=np.float32)
     c = np.zeros((2, 1, 64), dtype=np.float32)
     sr_tensor = np.array(sr, dtype=np.int64)
@@ -124,28 +133,34 @@ def layer_3_onset_detection(audio_buffer: np.ndarray, sr: int) -> float:
             
         chunk_tensor = np.expand_dims(chunk, axis=0).astype(np.float32)
         
-        # Mapeamento robusto de inputs Silero
+        # Mapeamento robusto de inputs Silero V4 ou V5
         ort_inputs = {}
         for name in inputs.keys():
             if name == 'input': ort_inputs[name] = chunk_tensor
             elif name == 'sr':  ort_inputs[name] = sr_tensor
+            elif name == 'state': ort_inputs[name] = state
             elif name == 'h':   ort_inputs[name] = h
             elif name == 'c':   ort_inputs[name] = c
 
         try:
             ort_outs = VAD_SESSION.run(None, ort_inputs)
             out = ort_outs[0]
-            # Assuma outputs 1 e 2 sendo estados atualizados (h_n, c_n)
-            if len(ort_outs) >= 3:
+            
+            # Atualizar estados (V5 usa single 'state', V4 usa 'h' e 'c')
+            if 'state' in inputs and len(ort_outs) >= 2:
+                state = ort_outs[1]
+            elif 'h' in inputs and len(ort_outs) >= 3:
                 h = ort_outs[1]
                 c = ort_outs[2]
-            
-            prob = float(out[0][0]) if out.ndim > 1 else float(out[0])
+
+            # Extração robusta da probabilidade independente do shape do Output
+            prob = float(np.array(out).flatten()[0])
             
             # Se a probabilidade for maior que 0.5, temos Onset! Record time e Return
             if prob > 0.5:
                 return float(i * 1000 / sr)
-        except Exception:
+        except Exception as e:
+            print(f"VAD Error: {e}")
             # Fallback seguro que não falha o container
             return 500.0
             

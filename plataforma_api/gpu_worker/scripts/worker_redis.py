@@ -99,22 +99,39 @@ def main():
                 # --- EXECUTA A CLASSIFICAÇÃO ---
                 start_time = datetime.now()
                 
-                # Chama o classifier
-                result = classifier.classify(file_path)
-                
-                # Injeta o ID Job e o Nome do Lote no resultado final para a interface geradora de CSV
-                result["job_id"] = job_id
-                result["batch_name"] = job.get("batch_name", "Lote_Unico")
-                
-                elapsed = (datetime.now() - start_time).total_seconds()
-                
-                # --- PÓS-PROCESSAMENTO ---
-                # Aqui você salvaria no banco, moveria o arquivo, ou atualizaria o status no Redis
-                # Exemplo: Salvar resultado em uma chave de resultado
-                result_key = f"job:{job_id}:result"
-                r.setex(result_key, 86400, json.dumps(result)) # Expira em 24h
-                
-                logging.info(f"✅ Job {job_id} concluído em {elapsed:.2f}s. Classificação: {result.get('classificacao')}")
+                try:
+                    # Chama o classifier
+                    result = classifier.classify(file_path)
+                    
+                    # Injeta o ID Job e o Nome do Lote no resultado final para a interface geradora de CSV
+                    result["job_id"] = job_id
+                    result["batch_name"] = job.get("batch_name", "Lote_Unico")
+                    result["arquivo"] = job.get("original_filename", os.path.basename(file_path))
+                    
+                    elapsed = (datetime.now() - start_time).total_seconds()
+                    
+                    # Salvar resultado no Redis (expira em 24h)
+                    result_key = f"job:{job_id}:result"
+                    r.setex(result_key, 86400, json.dumps(result, default=str))
+                    
+                    logging.info(f"✅ Job {job_id} concluído em {elapsed:.2f}s. Classificação: {result.get('classificacao')}")
+
+                except Exception as classify_error:
+                    # Gravação de erro estruturado no Redis para o front exibir corretamente
+                    elapsed = (datetime.now() - start_time).total_seconds()
+                    logging.error(f"❌ Erro ao classificar job {job_id}: {classify_error}")
+                    erro_result = {
+                        "job_id": job_id,
+                        "batch_name": job.get("batch_name", "Lote_Unico"),
+                        "arquivo": job.get("original_filename", os.path.basename(file_path)),
+                        "classificacao": "ERRO",
+                        "transcricao": "Sem transcrição.",
+                        "detalhes": f"Falha na classificação: {str(classify_error)}",
+                        "duracao": 0.0,
+                        "metodo": "ERRO",
+                    }
+                    result_key = f"job:{job_id}:result"
+                    r.setex(result_key, 86400, json.dumps(erro_result, default=str))
 
             except json.JSONDecodeError:
                 logging.error(f"❌ Erro ao decodificar JSON da fila: {payload_json}")

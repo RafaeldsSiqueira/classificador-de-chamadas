@@ -66,9 +66,10 @@ def analyze_file(file_path, classifier, diarizer):
             result["spectral_centroid_std"] = spectral.get("centroid_std", 0)
         
         # 1.5 Detecção de Beep Inicial
-        has_early_beep, early_beep_val = detect_early_beep(path_to_analyze)
+        has_early_beep, beep_type, early_beep_freq = detect_early_beep(path_to_analyze)
         if has_early_beep:
             result["has_early_beep"] = True
+            result["beep_type"] = beep_type
 
         # 2. Diarização (Comportamental)
         num_speakers = 0
@@ -157,43 +158,157 @@ def analyze_file(file_path, classifier, diarizer):
 
     return result
 
-def detect_early_beep(audio_path, duration_limit=1.5):
+def detect_early_beep(audio_path, duration_limit=2.5):
     """
-    Inspeciona os primeiros 1.5s do áudio em busca de picos puros (beeps de máquina/URA).
+    Detecta e CLASSIFICA o tipo de beep inicial do áudio.
+
+    Distingue fisicamente dois tipos:
+
+    1. BEEP DE CAIXA POSTAL / URA (máquina):
+       - Tom puro longo: >= 0.3s de duração sustentada
+       - Seguido de silêncio ou nova mensagem gravada
+       - Indica que a linha foi atendida por sistema automatizado
+
+    2. BEEP DE GRAVAÇÃO PABX (falso positivo):
+       - Tom curto: < 0.2s de duração
+       - Seguido imediatamente de fala (energia de voz alta logo após)
+       - Indica apenas o sinal de início de gravação do ramal
+
+    Retorna:
+        (is_voicemail_beep: bool, beep_type: str, peak_freq: float)
+        beep_type: "VOICEMAIL", "PABX_RECORDER", "NONE"
     """
     try:
-        y, sr = librosa.load(audio_path, duration=duration_limit)
+        y, sr = librosa.load(audio_path, duration=duration_limit, sr=16000)
         if len(y) == 0:
-            return False, 0.0
+            return False, "NONE", 0.0
 
-        rms = librosa.feature.rms(y=y)[0]
-        max_rms = np.max(rms) if len(rms) > 0 else 0.0
-        if max_rms < 0.02:  
-            return False, 0.0
+        # ─── 1. Verifica energia mínima (ignora silêncio total) ────────────────
+        rms_global = np.sqrt(np.mean(y**2))
+        if rms_global < 0.01:
+            return False, "NONE", 0.0
 
-        fourier = np.fft.fft(y)
-        freqs = np.fft.fftfreq(len(y))
-        magnitude = np.abs(fourier)
+        # ─── 2. FFT global: detecta se existe tom puro dominante ──────────────
+        fourier    = np.abs(np.fft.rfft(y))
+        freqs      = np.fft.rfftfreq(len(y), d=1.0/sr)
 
-        valid_indices = np.where(abs(freqs * sr) > 50)[0]
-        mean_val = np.mean(magnitude[valid_indices]) if len(valid_indices) > 0 else 0.0
+        # Faixa de beep telefônico: 300-3400 Hz (banda passante PSTN)
+        band_mask  = (freqs >= 300) & (freqs <= 3400)
+        if not np.any(band_mask):
+            return False, "NONE", 0.0
 
-        peak_idx = np.argmax(magnitude)
-        peak_freq = abs(freqs[peak_idx] * sr)
-        peak_val = magnitude[peak_idx]
+        band_mag   = fourier[band_mask]
+        band_freqs = freqs[band_mask]
 
-        is_tone_freq = 400 < peak_freq < 1500
-        is_prominent = peak_val > (mean_val * 80)
-        is_loud_enough = peak_val > 5.0 
+        peak_idx   = np.argmax(band_mag)
+        peak_freq  = float(band_freqs[peak_idx])
+        peak_val   = band_mag[peak_idx]
+        mean_val   = np.mean(band_mag)
 
-        if is_tone_freq and is_prominent and is_loud_enough:
-            logging.info(f"🚨 Beep Inicial DETECTADO! Freq: {peak_freq:.0f}Hz, Força: {peak_val:.2f}")
-            return True, peak_freq
+        # Tom puro: pico deve ser pelo menos 60x acima da média da banda
+        is_pure_tone = (peak_val > mean_val * 60) and (peak_val > 5.0)
+
+        if not is_pure_tone:
+            return False, "NONE", 0.0
+
+        # ─── 3. Mede DURAÇÃO do tom puro via energia por janela ───────────────
+        hop      = int(0.01 * sr)   # janelas de 10ms
+        win_size = int(0.02 * sr)   # 20ms por janela
+
+        # Filtra o sinal só na frequência do pico (±50 Hz) para isolar o tom
+        from scipy.signal import butter, sosfilt
+        low  = max(100, peak_freq - 80)
+        high = min(sr / 2 - 1, peak_freq + 80)
+        sos  = butter(4, [low, high], btype='band', fs=sr, output='sos')
+        y_filtered = sosfilt(sos, y)
+
+        tone_active_frames = []
+        for i in range(0, len(y_filtered) - win_size, hop):
+            frame   = y_filtered[i: i + win_size]
+            frame_e = np.sqrt(np.mean(frame**2))
+            is_tone_active = frame_e > (rms_global * 0.3)
+            tone_active_frames.append(is_tone_active)
+
+        # Encontra sequência contínua de frames com tom ativo
+        tone_duration_s = 0.0
+        max_run = 0
+        current_run = 0
+        for active in tone_active_frames:
+            if active:
+                current_run += 1
+                max_run = max(max_run, current_run)
+            else:
+                current_run = 0
+        tone_duration_s = max_run * 0.01  # cada frame = 10ms
+
+        logging.info(
+            f"🔔 Tom puro detectado: {peak_freq:.0f}Hz, "
+            f"duração contínua: {tone_duration_s:.3f}s"
+        )
+
+        # ─── 4. Mede SILÊNCIO após o fim do beep ──────────────────────────────
+        # Identifica quando o tom encerra e mede energia dos próximos 0.3s
+        tone_end_frame = None
+        in_tone = False
+        for i, active in enumerate(tone_active_frames):
+            if active and not in_tone:
+                in_tone = True
+            elif not active and in_tone:
+                tone_end_frame = i
+                break
+
+        silence_after_beep = False
+        if tone_end_frame is not None:
+            start_sample = tone_end_frame * hop + win_size
+            end_sample   = start_sample + int(0.35 * sr)
+            if end_sample <= len(y):
+                post_beep_segment = y[start_sample:end_sample]
+                post_beep_rms = np.sqrt(np.mean(post_beep_segment**2))
+                # Silêncio após beep = energia cai para < 15% do global
+                silence_after_beep = post_beep_rms < (rms_global * 0.15)
+                logging.info(
+                    f"   Energia pós-beep: {post_beep_rms:.4f} "
+                    f"(global={rms_global:.4f}) → "
+                    f"Silêncio={silence_after_beep}"
+                )
+
+        # ─── 5. CLASSIFICAÇÃO: Usando duração + silêncio após ─────────────────
+        #
+        # BEEP DE CAIXA POSTAL / URA:
+        #   Tom sustentado >= 0.28s (longo) OU
+        #   Tom curto mas seguido de silêncio (URA aguardando DTMF)
+        #
+        # BEEP DE GRAVAÇÃO PABX:
+        #   Tom muito curto (< 0.18s) seguido de fala imediata (sem silêncio)
+        #
+        is_voicemail_beep = False
+        beep_type = "NONE"
+
+        if tone_duration_s >= 0.28:
+            # Tom longo → caixa postal ou URA aguardando mensagem
+            is_voicemail_beep = True
+            beep_type = "VOICEMAIL"
+            logging.info(f"   ✅ Classificado como BEEP DE CAIXA POSTAL (tom longo: {tone_duration_s:.3f}s)")
+
+        elif tone_duration_s >= 0.08 and silence_after_beep:
+            # Tom médio-curto seguido de silêncio → URA aguardando entrada
+            is_voicemail_beep = True
+            beep_type = "VOICEMAIL"
+            logging.info(f"   ✅ Classificado como BEEP DE URA/CAIXA POSTAL (tom curto + silêncio pós)")
+
+        elif tone_duration_s > 0.0:
+            # Tom detectado mas curto e seguido de fala → gravador PABX
+            beep_type = "PABX_RECORDER"
+            logging.info(f"   ℹ️  Classificado como BEEP DE GRAVAÇÃO PABX (curto={tone_duration_s:.3f}s, sem silêncio pós) → IGNORADO")
+
+        return is_voicemail_beep, beep_type, peak_freq
 
     except Exception as e:
         logging.warning(f"Falha ao detectar beep inicial em {audio_path}: {e}")
-    
-    return False, 0.0
+
+    return False, "NONE", 0.0
+
+
 
 def analyze_spectral_features(audio_path, duration_limit=10):
     """
@@ -377,9 +492,27 @@ def compute_forensic_score(overlap_ratio, turns, spectral, num_speakers, transcr
         details.append(f"Overlap {overlap_ratio:.1%} (Interrupção Humana)")
 
     # B.0 Beep Veto Adicional (Física Tonal Inicial)
+    # ── DUPLA VERIFICAÇÃO FÍSICA ──────────────────────────────────────────────
+    # O beep sozinho NÃO pode ser veto absoluto quando a diarização
+    # confirma que havia diálogo humano real no áudio.
+    # Física > Ton: 2 falantes com troca de turno é evidencia irrefutável de humano.
+    # ────────────────────────────────────────────────────────────────────────────
     if has_early_beep:
-        score += 1.0 # VETO SINTÉTICO ABSOLUTO
-        details.append("VETO SINTÉTICO (Beep Puro Pré-Atendimento)")
+        dialogo_confirmado = is_likely_human_dialogue or (num_speakers >= 2 and turns >= 2)
+        if dialogo_confirmado:
+            # Beep detectado MAS diarização confirma 2+ falantes com turnos
+            # → beep provavelmente é do sistema de gravação PABX/Stoco, não caixa postal
+            # → peso drasticamente reduzido; diarização tem autoridade
+            score += 0.15
+            details.append(f"Beep inicial + Diálogo Confirmado ({num_speakers} falantes, {turns} turnos) → peso reduzido (possível beep de gravação)")
+        elif num_speakers == 1 and turns <= 1:
+            # 1 falante, sem troca de turno + beep = monólogo pós-beep = caixa postal
+            score += 1.0
+            details.append("VETO SINTÉTICO ABSOLUTO (Beep + Monólogo = Caixa Postal/URA)")
+        else:
+            # Diarização inconclusiva → peso moderado, não veto absoluto
+            score += 0.45
+            details.append(f"Beep inicial + Diarização inconclusiva ({num_speakers} falantes) → peso moderado")
 
     # B. Análise Espectral (Física)
     if spectral:
@@ -394,11 +527,10 @@ def compute_forensic_score(overlap_ratio, turns, spectral, num_speakers, transcr
             score -= 0.5 # Aumentado (era 0.4)
             details.append("Alta Variação Tonal (Humano)")
         
-        if spectral["rolloff_mean"] < 1800: 
-            # Peso maior em áudios curtos (codec agressivo é sinal de URA)
-            r_weight = 0.6 if spectral.get("duration", 10) < 8.0 else 0.4
-            score += r_weight
-            details.append(f"Rolloff Baixo (Codec/Sintético) - Peso: {r_weight}")
+        # ROLLOFF: REMOVIDO (v4.4) — Falso positivo arquitetural confirmado.
+        # Codecs G.711/G.729/GSM operam naturalmente com rolloff 1600-3000Hz.
+        # A regra penalizava chamadas humanas reais e ignorava TTS moderno (rolloff > 3.8kHz).
+        # Substituição futura: MFCC temporal variance + F0 jitter (Fase 3 do roadmap).
 
         if spectral["flatness_mean"] > 0.3:
             score += 0.15

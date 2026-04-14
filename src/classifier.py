@@ -373,41 +373,111 @@ class CallClassifier:
         return media_rms < threshold, media_rms
 
     def detect_beep(self, y, sr):
+        """
+        Detecta beep inicial e CLASSIFICA o tipo para evitar falsos positivos.
+
+        Distingue:
+        - VOICEMAIL/URA: tom puro longo (>= 0.28s) ou seguido de silêncio → retorna True
+        - PABX_RECORDER: tom curto (< 0.18s) seguido de fala imediata → retorna False
+
+        Mantém assinatura original (bool, float) para compatibilidade com chamadores.
+        """
         if len(y) == 0:
             return False, 0.0
-        # Calcula RMS local para garantir que não é apenas ruído de fundo em silêncio
+
+        # ─── 1. Volume mínimo ─────────────────────────────────────────────────
         rms = librosa.feature.rms(y=y)[0]
         max_rms = np.max(rms) if len(rms) > 0 else 0.0
-        
-        # Se o volume máximo for muito baixo, não pode ser um beep de atendimento válido
-        # Aumentando limiar de 0.02 para 0.05
         if max_rms < 0.05:
             print(f"DEBUG: RMS muito baixo ({max_rms:.4f}), ignorando possível beep.")
             return False, 0.0
 
-        fourier = np.fft.fft(y)
-        freqs = np.fft.fftfreq(len(y))
-        magnitude = np.abs(fourier)
-        
-        # Ignora frequências muito baixas (DC component, rumble) para cálculo da média
-        valid_indices = np.where(abs(freqs * sr) > 50)[0]
-        mean_val = np.mean(magnitude[valid_indices]) if len(valid_indices) > 0 else 0.0
-        
-        peak_idx = np.argmax(magnitude)
-        peak_freq = abs(freqs[peak_idx] * sr)
-        peak_val = magnitude[peak_idx]
-        
-        is_tone_freq = 400 < peak_freq < 1500
-        
-        # Aumentamos a exigência de "pico" drasticamente para evitar falsos positivos em ruído de linha
-        # Agora 600x a média e magnitude 15.0
-        is_prominent = peak_val > (mean_val * 600)
-        is_loud_enough = peak_val > 15.0
-        
-        if is_tone_freq and is_prominent and is_loud_enough:
+        # ─── 2. FFT: detecta tom puro dominante ──────────────────────────────
+        fourier   = np.abs(np.fft.rfft(y))
+        freqs     = np.fft.rfftfreq(len(y), d=1.0/sr)
+
+        # Banda PSTN: 300-3400 Hz
+        band_mask = (freqs >= 300) & (freqs <= 3400)
+        if not np.any(band_mask):
+            return False, 0.0
+
+        band_mag   = fourier[band_mask]
+        band_freqs = freqs[band_mask]
+        peak_idx   = np.argmax(band_mag)
+        peak_freq  = float(band_freqs[peak_idx])
+        peak_val   = band_mag[peak_idx]
+        mean_val   = np.mean(band_mag)
+
+        # Tom puro: pico >= 60x a média da banda E magnitude suficiente
+        # (60x é o limiar correto para rfft com band-mask 300-3400Hz,
+        #  equivalente fisicamente ao 600x do código antigo que usava FFT full-spectrum)
+        is_pure_tone = (peak_val > mean_val * 60) and (peak_val > 15.0)
+        if not is_pure_tone:
+            return False, 0.0
+
+        # ─── 3. Duração do tom puro (janelas de 10ms) ─────────────────────────
+        try:
+            from scipy.signal import butter, sosfilt
+            low  = max(100, peak_freq - 80)
+            high = min(sr / 2 - 1, peak_freq + 80)
+            sos  = butter(4, [low, high], btype='band', fs=sr, output='sos')
+            y_filtered = sosfilt(sos, y)
+        except Exception:
+            y_filtered = y  # fallback sem filtro
+
+        hop      = int(0.01 * sr)   # 10ms
+        win_size = int(0.02 * sr)   # 20ms
+        rms_global = np.sqrt(np.mean(y**2))
+
+        tone_frames = []
+        for i in range(0, len(y_filtered) - win_size, hop):
+            frame   = y_filtered[i: i + win_size]
+            frame_e = np.sqrt(np.mean(frame**2))
+            tone_frames.append(frame_e > rms_global * 0.3)
+
+        # Maior sequência contínua de frames ativos
+        max_run = current_run = 0
+        for active in tone_frames:
+            current_run = (current_run + 1) if active else 0
+            max_run = max(max_run, current_run)
+        tone_duration_s = max_run * 0.01
+
+        # ─── 4. Silêncio após o beep ──────────────────────────────────────────
+        tone_end_frame = None
+        in_tone = False
+        for i, active in enumerate(tone_frames):
+            if active and not in_tone:
+                in_tone = True
+            elif not active and in_tone:
+                tone_end_frame = i
+                break
+
+        silence_after = False
+        if tone_end_frame is not None:
+            s_start = tone_end_frame * hop + win_size
+            s_end   = s_start + int(0.35 * sr)
+            if s_end <= len(y):
+                post_rms = np.sqrt(np.mean(y[s_start:s_end]**2))
+                silence_after = post_rms < (rms_global * 0.15)
+
+        # ─── 5. Decisão ───────────────────────────────────────────────────────
+        # VOICEMAIL/URA: tom longo OU tom curto seguido de silêncio
+        if tone_duration_s >= 0.28:
+            print(f"   🚨 Beep VOICEMAIL detectado: {peak_freq:.0f}Hz, duração={tone_duration_s:.3f}s")
             return True, peak_freq
-            
+
+        if tone_duration_s >= 0.08 and silence_after:
+            print(f"   🚨 Beep URA detectado: {peak_freq:.0f}Hz, curto+silêncio pós")
+            return True, peak_freq
+
+        if tone_duration_s > 0.0:
+            # Beep curto seguido de fala → beep de gravação PABX → ignorar
+            print(f"   ℹ️  Beep PABX GRAVADOR ignorado: {peak_freq:.0f}Hz, {tone_duration_s:.3f}s (seguido de fala)")
+            return False, 0.0
+
         return False, 0.0
+
+
 
     def transcribe(self, file_path, use_vad=True, is_rescue=False):
         # Tenta importar webrtcvad-wheels (binários pré-compilados) ou webrtcvad padrão
@@ -641,7 +711,12 @@ class CallClassifier:
                 # Normaliza e verifica RAG com threshold OTIMIZADO (0.60)
                 # Lógica Turbo: Se parece 60% com máquina conhecida, não perde tempo diarizando
                 norm_rag = self.normalize_text_for_rag(text_normalized)
-                match_early, score_early = self.rag.search(norm_rag, threshold=0.60)
+                match_early, score_early = None, 0.0
+                try:
+                    match_early, score_early = self.rag.search(norm_rag, threshold=0.60)
+                except Exception as e:
+                    import logging
+                    logging.error(f"Erro na busca RAG (Early Check): {e}")
                 
                 if match_early:
                     print(f"   ⚡ RAG Confiança Turbo ({score_early:.2f} - {match_early['padrao']}) - Pulando Diarização")
@@ -864,8 +939,13 @@ class CallClassifier:
         if len(text) > 5:
             # Normaliza texto antes da busca para melhorar matches
             normalized_for_rag = self.normalize_text_for_rag(text_normalized)
-            rag_match, rag_score = self.rag.search(normalized_for_rag, threshold=0.50)
             
+            rag_match, rag_score = None, 0.0
+            try:
+                rag_match, rag_score = self.rag.search(normalized_for_rag, threshold=0.50)
+            except Exception as e:
+                import logging
+                logging.error(f"Erro na busca RAG: {e}")
             # Threshold principal: 0.62 (62%)
             if rag_match and rag_score >= 0.62:
                  pattern_name = rag_match['padrao']
@@ -1208,13 +1288,16 @@ class CallClassifier:
                     result["candidato_rag"] = True
                     result["force_llm"] = True
                 return result
-            # Beep com transcrição → máquina
-            result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
+            # Beep com transcrição → NÃO decide aqui. Delega ao forense/LLM.
+            # A regra 'beep+fala = máquina' é falsa para beeps de gravação PABX.
+            # Mantém classificação otimista (HUMANO); LLM confirma ou corrige.
+            result["classificacao"] = "ATENDIMENTO HUMANO"
             if not is_from_rag:
-                result["metodo"] = "Heurística (Beep)"
-                result["detalhes"] += " [Beep Detectado]"
+                result["metodo"] = "Heurística (Beep → LLM)"
+                result["detalhes"] = result.get("detalhes", "") + " [Beep Detectado]"
                 result["origem_conhecida"] = False
                 result["candidato_rag"] = True
+                result["force_llm"] = True
             return result
 
         
