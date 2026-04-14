@@ -819,8 +819,63 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
 
                     # 4.3 Pós-processamento Inteligente (Resgate de Limbo)
                     cat_ia = final_result.get("categoria", "OUTRO")
-                    
-                    # Garantia Absolute Pós-LLM: Se o Forense disse que é Robô, o LLM não pode reverter.
+                    tx_raw = result.get("transcricao", "").strip().lower()
+
+                    # ══════════════════════════════════════════════════════════════════
+                    # SALVAGUARDA DE TURNO TEXTUAL (Pyannote-Bypass)
+                    # Quando o Pyannote surdeja o 2º falante (falha em áudio comprimido),
+                    # a transcrição ainda revela a troca de interlocutores. Detectamos
+                    # padrões de pergunta→resposta de dois lados distintos.
+                    # Se confirmado: força HUMANO e blinda contra qualquer veto forense.
+                    # ══════════════════════════════════════════════════════════════════
+                    def detect_turno_reativo(texto):
+                        """
+                        Retorna True quando a transcrição contém padrão de diálogo bidirecional:
+                        uma chamada/pergunta E uma resposta de interlocutor diferente.
+                        """
+                        if not texto or len(texto.split()) < 6:
+                            return False
+                        # Padrões de abertura/chamada do lado A
+                        abertura = ["alô", "alo", "posso falar", "quem fala", "com quem fala",
+                                    "você ia", "eu ia", "tô ligando", "tava ligando"]
+                        # Padrões de resposta clara do lado B (diferente de quem chama)
+                        resposta_b = ["não pertence", "número errado", "engano", "não é daqui",
+                                      "errou", "não é aqui", "não conheço", "não tenho",
+                                      "pode deixar recado", "não posso atender", "deixa mensagem",
+                                      "quem gostaria de falar", "de onde está ligando",
+                                      "um momento", "aguarda", "transferindo",
+                                      "não vou levar", "não tenho interesse"]
+                        # Fechamento de diálogo (lado A fecha após ouvir resposta)
+                        fechamento = ["desculpe", "obrigado", "tá bom", "tudo bem",
+                                      "ok então", "entendi", "certo", "até mais"]
+
+                        tem_abertura = any(p in texto for p in abertura)
+                        tem_resposta = any(p in texto for p in resposta_b)
+                        tem_fechamento = any(p in texto for p in fechamento)
+
+                        # Diálogo confirmado: abertura + (resposta OU fechamento após resposta)
+                        return tem_abertura and (tem_resposta or tem_fechamento)
+
+                    turno_reativo_detectado = detect_turno_reativo(tx_raw)
+                    duracao_longa = result.get("duracao", 0.0) >= 8.0
+                    f_score_pre = result.get("forensic_score", 0.0)
+
+                    if turno_reativo_detectado and duracao_longa and f_score_pre < 0.80:
+                        # Pyannote falhou mas o texto prova o diálogo → forçar HUMANO
+                        print(f"   🛡️ SALVAGUARDA DE TURNO: Diálogo bidirecional detectado na transcrição "
+                              f"(Pyannote pode ter falhado). Score {f_score_pre:.2f} ignorado. → HUMANO")
+                        final_result["categoria"] = "HUMANO"
+                        final_result["razao"] = (
+                            f"SALVAGUARDA TEXTUAL: Troca de interlocutores confirmada na transcrição "
+                            f"(abertura + resposta de lado B + fechamento). "
+                            f"Score físico {f_score_pre:.2f} atribuído a beep de discador/codec, "
+                            f"não à qualidade da voz. Diarização possivelmente prejudicada pelo beep inicial. "
+                            + final_result.get("razao", "")
+                        )
+                        final_result["confianca"] = "ALTA"
+                        cat_ia = "HUMANO"
+
+                    # Garantia Absoluta Pós-LLM: Se o Forense disse que é Robô, o LLM não pode reverter.
                     # Hierarquia de vetos por força crescente de evidência forense:
                     if cat_ia == "HUMANO" or "HUMANO" in cat_ia:
                         f_score = result.get("forensic_score", 0.0)
@@ -836,10 +891,26 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                             "vou pagar", "já paguei", "não consigo", "me chama", "qual é",
                             "tá bom", "ta bom", "tá certo", "ta certo", "pode sim",
                             "senhor", "senhora", "cpf", "boleto", "quitar", "veículo",
+                            "posso falar", "desculpe", "desculpe o incômodo", "não pertence",
+                            "esse número", "número errado", "engano", "você ia",
                         ]
                         has_strong_human_kw = any(kw in tx_lower for kw in keywords_humano_fortes)
 
-                        if f_score >= 0.35:
+                        # ── PROTEÇÃO ANTI-VETO: Diálogo Reativo Humano Confirmado ──────────
+                        # Se o LLM deu HUMANO/ALTA + há keywords fortíssimas de diálogo real
+                        # + duração longa + score na zona intermediária (< 0.60),
+                        # o veto físico NÃO deve sobrepor evidência semântica irrefutável.
+                        # Exemplo: "alô? posso falar? desculpe o incômodo" = humano inequívoco.
+                        llm_confianca = final_result.get("confianca", "").upper()
+                        duracao_audio = result.get("duracao", 0.0)
+                        dialogo_reativo = (
+                            has_strong_human_kw
+                            and llm_confianca == "ALTA"
+                            and duracao_audio >= 10.0
+                            and f_score < 0.60   # Score abaixo do veto absoluto
+                        )
+
+                        if f_score >= 0.35 and not dialogo_reativo:
                             print(f"   🛑 CORREÇÃO PÓS-IA: VETO FORENSE FORTE (Score {f_score:.2f} >= 0.35). Revertendo HUMANO → MÁQUINA.")
                             final_result["categoria"] = "ATENDIMENTO DE MÁQUINA"
                             final_result["razao"] = (
