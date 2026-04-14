@@ -1,0 +1,2 @@
+FROM meu-classificador-api:latest
+COPY src/ /app/src/

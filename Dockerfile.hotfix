@@ -1,0 +1,2 @@
+FROM meu-classificador-worker:latest
+COPY src/ /app/src/

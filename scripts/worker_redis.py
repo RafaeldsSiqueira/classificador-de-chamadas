@@ -5,12 +5,7 @@ import time
 import signal
 import redis
 import logging
-import warnings
 from datetime import datetime
-
-# Suprime warning inofensivo do PyTorch quando o áudio é muito curto
-warnings.filterwarnings("ignore", message="std(): degrees of freedom is <= 0")
-
 
 # Configuração de Path para importar módulos src
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
@@ -69,7 +64,7 @@ def main():
     try:
         # Usa variáveis de ambiente para configurar
         model_size = os.getenv("WHISPER_MODEL", "large-v3-turbo")
-        classifier = SmartCallClassifier(model_size=model_size, use_groq_first=True)
+        classifier = SmartCallClassifier(model_size=model_size, use_groq_first=False)
         logging.info(f"✅ Classificador pronto (Modelo: {model_size})")
     except Exception as e:
         logging.critical(f"❌ Erro fatal ao carregar classificador: {e}")
@@ -98,64 +93,51 @@ def main():
 
                 if not os.path.exists(file_path):
                     logging.error(f"⚠️ Arquivo não encontrado: {file_path}")
-                    error_result = {
-                        "job_id": job_id,
-                        "arquivo": job.get("original_filename", os.path.basename(file_path)),
-                        "classificacao": "ERRO",
-                        "detalhes": f"Arquivo não encontrado no servidor: {file_path}",
-                        "batch_name": job.get("batch_name", "Lote_Unico")
-                    }
-                    r.setex(f"job:{job_id}:result", 86400, json.dumps(error_result))
+                    # Opcional: Marcar job como falha no Redis
                     continue
 
                 # --- EXECUTA A CLASSIFICAÇÃO ---
                 start_time = datetime.now()
                 
-                # Chama o classifier
-                result = classifier.classify(file_path)
+                try:
+                    # Chama o classifier
+                    result = classifier.classify(file_path)
+                    
+                    # Injeta o ID Job e o Nome do Lote no resultado final para a interface geradora de CSV
+                    result["job_id"] = job_id
+                    result["batch_name"] = job.get("batch_name", "Lote_Unico")
+                    result["arquivo"] = job.get("original_filename", os.path.basename(file_path))
+                    
+                    elapsed = (datetime.now() - start_time).total_seconds()
+                    
+                    # Salvar resultado no Redis (expira em 24h)
+                    result_key = f"job:{job_id}:result"
+                    r.setex(result_key, 86400, json.dumps(result, default=str))
+                    
+                    logging.info(f"✅ Job {job_id} concluído em {elapsed:.2f}s. Classificação: {result.get('classificacao')}")
 
-                result["job_id"] = job_id
-                result["batch_name"] = job.get("batch_name", "Lote_Unico")
-                
-                elapsed = (datetime.now() - start_time).total_seconds()
-                
-                # --- PÓS-PROCESSAMENTO ---
-                # Solução para erro de serialização de numpy (float32)
-                import numpy as np
-                class NumpyEncoder(json.JSONEncoder):
-                    def default(self, obj):
-                        if isinstance(obj, np.integer):
-                            return int(obj)
-                        if isinstance(obj, np.floating):
-                            return float(obj)
-                        if isinstance(obj, np.ndarray):
-                            return obj.tolist()
-                        return super(NumpyEncoder, self).default(obj)
-
-                # Salvar resultado em uma chave de resultado
-                result_key = f"job:{job_id}:result"
-                r.setex(result_key, 86400, json.dumps(result, cls=NumpyEncoder)) # Expira em 24h
-                
-                logging.info(f"✅ Job {job_id} concluído em {elapsed:.2f}s. Classificação: {result.get('classificacao')}")
+                except Exception as classify_error:
+                    # Gravação de erro estruturado no Redis para o front exibir corretamente
+                    elapsed = (datetime.now() - start_time).total_seconds()
+                    logging.error(f"❌ Erro ao classificar job {job_id}: {classify_error}")
+                    erro_result = {
+                        "job_id": job_id,
+                        "batch_name": job.get("batch_name", "Lote_Unico"),
+                        "arquivo": job.get("original_filename", os.path.basename(file_path)),
+                        "classificacao": "ERRO",
+                        "transcricao": "Sem transcrição.",
+                        "detalhes": f"Falha na classificação: {str(classify_error)}",
+                        "duracao": 0.0,
+                        "metodo": "ERRO",
+                    }
+                    result_key = f"job:{job_id}:result"
+                    r.setex(result_key, 86400, json.dumps(erro_result, default=str))
 
             except json.JSONDecodeError:
                 logging.error(f"❌ Erro ao decodificar JSON da fila: {payload_json}")
             except Exception as e:
                 logging.error(f"❌ Erro ao processar job: {e}")
-                # Salva resultado de erro para não perder o job silenciosamente
-                try:
-                    import traceback
-                    error_result = {
-                        "job_id": job_id if job_id else "unknown",
-                        "arquivo": job.get("original_filename", "") if job else "",
-                        "classificacao": "ERRO",
-                        "detalhes": f"Erro inesperado: {str(e)}",
-                        "batch_name": job.get("batch_name", "Lote_Unico") if job else ""
-                    }
-                    if job_id:
-                        r.setex(f"job:{job_id}:result", 86400, json.dumps(error_result))
-                except Exception:
-                    pass
+                # Opcional: Re-enfileirar ou mover para Dead Letter Queue (DLQ)
 
         except redis.ConnectionError:
             logging.error("❌ Conexão com Redis perdida. Tentando reconectar...")
@@ -169,3 +151,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
