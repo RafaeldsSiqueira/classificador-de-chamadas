@@ -394,7 +394,7 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                     turns=0,
                     spectral=spectral_curto,
                     num_speakers=0,
-                    transcricao=transcricao_curta.(),
+                    transcricao=transcricao_curta.lower(),
                     is_likely_human_dialogue=False,
                     has_early_beep=has_early_beep
                 )
@@ -411,6 +411,20 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
         classification_upper = result.get("classificacao", "").upper()
         if "LIGAÇÃO MUDA" in classification_upper or "LIGACAO MUDA" in classification_upper:
             print(f"   🤫 Silêncio detectado (RMS: {result.get('rms',0):.5f}) - Respeitando veredito e pulando Forense.")
+            return result
+        # ──────────────────────────────────────────────────────────────────────────
+
+        # ─── GUARD RAG: Veredito Final do RAG encerra todo o pipeline ─────────────
+        # Se o classifier.py já definiu rag_final_verdict, não há nada a processar aqui.
+        # RAG Acústico com score ≥ 0.72 é mais confiável que forensics ou LLM para padrões conhecidos.
+        if result.get("rag_final_verdict"):
+            cat_rag = result["rag_final_verdict"]
+            padrao_rag = result.get("padrao_rag", "")
+            score_rag = result.get("score_sintetico", 0.0)
+            print(f"   🏆 RAG GUARD: Veredito '{cat_rag}' de '{padrao_rag}' (Score={score_rag:.3f}) — Forense e LLM ignorados.")
+            result["categoria"] = cat_rag
+            result["classificacao"] = cat_rag
+            result["confianca"] = "ALTA"
             return result
         # ──────────────────────────────────────────────────────────────────────────
         
@@ -450,7 +464,8 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                         num_speakers = diar_result.get("num_speakers", 0)
                         overlap_ratio = diar_result.get("overlap_ratio", 0.0)
                         turns = diar_result.get("turns", 0)
-                        is_human_dialogue = diar_result.get("is_likely_human_dialogue", False)                      
+                        is_human_dialogue = diar_result.get("is_likely_human_dialogue", False)
+                        
                         # Atualiza o dicionário principal para o LLM ver
                         result["num_speakers"] = num_speakers
                         result["overlap_ratio"] = overlap_ratio
@@ -510,7 +525,7 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                     elif score >= 0.60:
                          # ──────────────────────────────────────────────────────────────────
                          # VETO DE MÁQUINA INTELIGENTE (v4.3)
-                  # Distingue silêncio digital (máquina) de ruído de presença humana:
+                         # Distingue silêncio digital (máquina) de ruído de presença humana:
                          #   RMS < 0.01  → silêncio absoluto/digital → URA aguardando DTMF → MÁQUINA
                          #   RMS 0.01-0.05 → ruído ambiente (respiração, AC) → humano quieto → CLIENTE MUDO
                          # Só aplica a distinção se: base era CLIENTE MUDO + sem transcrição.
@@ -550,7 +565,8 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                              # Ruído de presença humana: forense não tem autoridade para vetar → CLIENTE MUDO preservado
                              print(f"   ⚠️ FORENSE: Score {score:.2f} suspeita máquina, mas RMS {rms_val:.5f} indica presença humana (ruído ambiente) → CLIENTE MUDO preservado.")
                              result["detalhes"] += f" [Forense abstém: RMS ambiente ({rms_val:.5f}) indica presença humana, não silêncio digital]"
-                         else                           # Silêncio absoluto (< 0.01) OU voz curta → forense tem autoridade plena
+                         else:
+                             # Silêncio absoluto (< 0.01) OU voz curta → forense tem autoridade plena
                              print(f"   🤖 FORENSE VETOU HUMANO! Confirmado ROBÔ (Score {score:.2f}). Bypass LLM.")
                              result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
                              result["detalhes"] += f" [VETO FORENSE: Máquina Confirmada (Score {score:.2f})]"
@@ -586,32 +602,85 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
         should_skip = any(keyword in classification_upper for keyword in skip_keywords)
         
         # CORREÇÃO PÓS-ANÁLISE (User Feedback):
-        # Se foi classificado como "LIGAÇÃO MUDA" mas tem texto de caixa postal,
-        # O sistema original (baseado em RMS/Zero Crossing) pode ter achado que era mudo,
-        # mas o Whisper transcreveu algo. Nesse caso, NÃO devemos pular.
-        # Devemos forçar uma reanálise ou correção direta.
+        # Regra determinística universal: qualquer transcrição com texto inequívoco de
+        # voicemail/caixa postal/redirecionamento é ATENDIMENTO DE MÁQUINA — independente
+        # do que o forense ou o LLM disseram. Texto de máquina é evidência direta.
         transcricao_lower = result.get("transcricao", "").lower().strip()
-        
+
+        # ─── Keywords de Voicemail / Caixa Postal / Redirecionamento ──────────────
+        # Inclui todas as variações encontradas em campo (operadoras BR + ERPs + PABX)
         keywords_caixa_postal = [
-            "deixe sua mensagem", 
+            # Deixar mensagem
+            "deixe sua mensagem",
             "deixe a sua mensagem",
-            "após o sinal", 
-            "apos o sinal", 
-            "enviar uma mensagem",
-            "gravar um recado", 
-            "caixa postal",
+            "deixe seu recado",
+            "deixe uma mensagem",
+            "deixar uma mensagem",
+            "deixar seu recado",
+            "grave sua mensagem",
+            "grave seu recado",
+            "gravar um recado",
+            "gravar uma mensagem",
+            "grave uma mensagem",
+            "pode gravar",
+            # Após o sinal/bip
+            "após o sinal",
+            "apos o sinal",
+            "após o bip",
+            "apos o bip",
+            "após o beep",
+            "apos o beep",
             "cobrada após o bip",
-            "recado",
-            "mensagem de voz"
+            "cobrada apos o bip",
+            # Caixa postal / correio de voz
+            "caixa postal",
+            "caixa de mensagens",
+            "correio de voz",
+            "correio vocal",
+            "mensagem de voz",
+            "voicemail",
+            "voice mail",
+            "voice-mail",
+            # Encaminhamento (variações de campo detectadas)
+            "encaminhada ao voicemail",
+            "encaminhada ao voice mail",
+            "encaminhada ao correio de voz",
+            "encaminhada a caixa postal",
+            "encaminhada à caixa postal",
+            "encaminhada para a caixa postal",
+            "encaminhada para a caixa de mensagens",
+            "encaminhada para o sistema de gravação",
+            "foi encaminhada",
+            "sua ligação foi encaminhada",
+            "sua chamada foi encaminhada",
+            "sua chamada está sendo encaminhada",
+            "sua chamada será encaminhada",
+            "ligação foi encaminhada",
+            "chamada foi encaminhada",
+            # Enviar mensagem
+            "enviar uma mensagem",
+            "enviar seu recado",
+            "enviar uma mensagem de voz",
+            # Outros padrões de secretária / atendedor
+            "não está disponível",
+            "não está disponivel",
+            "nao esta disponivel",
+            "momento não pode atender",
+            "no momento não pode",
+            "no momento nao pode",
+            "tente ligar mais tarde",
+            "ligue mais tarde",
         ]
-        
+        # ─────────────────────────────────────────────────────────────────────────
+
         has_voicemail_text = any(k in transcricao_lower for k in keywords_caixa_postal)
-        
-        if "LIGAÇÃO MUDA" in classification_upper and has_voicemail_text:
-            print(f"   ⚠️ CORREÇÃO: 'Ligação Muda' com texto de caixa postal detectado. Forçando reclassificação.")
-            # Força mudança direta para poupar LLM (regra determinística)
+
+        # REGRA UNIVERSAL: intercepta qualquer classificação quando texto é de voicemail
+        # (não apenas LIGAÇÃO MUDA — também pega casos onde o LLM errou)
+        if has_voicemail_text:
+            print(f"   ⚠️ VETO VOICEMAIL: Texto inequívoco de caixa postal/redirecionamento detectado. Forçando MÁQUINA.")
             result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
-            result["detalhes"] += " [Auto-Correction: Texto de Caixa Postal em 'Ligação Muda']"
+            result["detalhes"] = result.get("detalhes", "") + " [VETO VOICEMAIL: Texto de redirecionamento/caixa postal detectado na transcrição]"
             return self.normalize_result(result)
 
         # Regra para evitar falso positivo de HUMANO em URA específica (Feedback da IA Review)
@@ -624,7 +693,7 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
             "nao sei dizer seu nome",
             "se você disser seu nome",
             # Variantes com conjugação "dissesse" (detectadas em campo)
-        "se você dissesse o nome",
+            "se você dissesse o nome",
             "se voce dissesse o nome",
             "se você dissesse seu nome",
             "você dissesse o nome",
@@ -695,7 +764,8 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                 diar_result = self.diarizer.process_file(file_path)
                 num_speakers = diar_result.get("num_speakers", 0)
                 overlap_ratio = diar_result.get("overlap_ratio", 0.0)
-                turns = diar_result.get("t                is_human_dialogue = diar_result.get("is_likely_human_dialogue", False)
+                turns = diar_result.get("turns", 0)
+                is_human_dialogue = diar_result.get("is_likely_human_dialogue", False)
                 
                 # Importa função de score
                 from src.forensic_analyzer import compute_forensic_score
@@ -765,7 +835,8 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                 f_score_val = result.get("forensic_score")
                 # Veredicto forense com GRAU DE CONFIANÇA (para orientar o LLM com precisão)
                 if f_score_val is None:
-                    f_verdict =     elif f_score_val <= -0.15:
+                    f_verdict = "INDETERMINADO"
+                elif f_score_val <= -0.15:
                     f_verdict = "HUMANO (score negativo — reduz suspeita de máquina)"
                 elif f_score_val <= 0.05:
                     f_verdict = "INCERTO — zona neutra, texto não é suficiente para decidir"
@@ -827,7 +898,7 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                     def detect_turno_reativo(texto):
                         """
                         Retorna True quando a transcrição contém padrão de diálogo bidirecional:
-                        uma chamta de interlocutor diferente.
+                        uma chamada/pergunta E uma resposta de interlocutor diferente.
                         """
                         if not texto or len(texto.split()) < 6:
                             return False
@@ -878,7 +949,7 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                         spec_score = result.get("spectral_machine_prob", 0.0)
                         num_sp = result.get("num_speakers", 0)
                         tx_lower = result.get("transcricao", "").strip().lower()
-              unt = len(tx_lower.split()) if tx_lower else 0
+                        word_count = len(tx_lower.split()) if tx_lower else 0
 
                         # Keywords que APENAS humanos usam em conversa real (não URAs)
                         keywords_humano_fortes = [
@@ -926,7 +997,7 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
 
                         elif f_score >= 0.05 and num_sp <= 1 and not has_strong_human_kw:
                             # ─────────────────────────────────────────────────────────────────────
-                           nólogo + sem keywords humanas
+                            # VETO COMBINADO: Score positivo fraco + monólogo + sem keywords humanas
                             # Lógica: URA/TTS fala de 1 lado (monólogo). Se a física já aponta
                             # levemente para sintético AND não há evidência clara de humano no texto,
                             # a combinação é assinatura de URA independente da duração.
@@ -969,7 +1040,7 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                                     f"VETO COMBINADO: Score positivo ({f_score:.2f}) + "
                                     f"monólogo ({num_sp} falante(s)) + "
                                     f"texto genérico ({word_count} palavra(s)) — padrão comportamental de URA. "
-                                    f"[Parecer do LLM Descartado: {final_re'razao', '')}]"
+                                    f"[Parecer do LLM Descartado: {final_result.get('razao', '')}]"
                                 )
                                 final_result["confianca"] = "MÁQUINA/FÍSICO"
 
@@ -1020,7 +1091,7 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                     # CORREÇÃO DA COLUNA METODO:
                     # Se usar Groq First, marca Groq. Se não, marca Gemini/IA Genérica.
                     provider_name = "Groq (Llama 3)" if (self.use_groq_first and self.groq_api_key) else "Gemini 2.5 Flash"
-                    result["metodo"cial ({provider_name})"
+                    result["metodo"] = f"Inteligência Artificial ({provider_name})"
                     
                     # Normaliza para os 5 padrões canônicos
                     return self.normalize_result(result)
@@ -1101,7 +1172,8 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
         
         organized_count = 0
         print(f"\n📂 Organizando arquivos em: {base_output_dir}")
-     Pasta específica para classificações feitas pelo agente LLM
+        
+        # Pasta específica para classificações feitas pelo agente LLM
         agente_llm_dir = os.path.join(base_output_dir, "CLASSIFICADOS_PELO_AGENTE_LLM")
         
         for row in results:
@@ -1165,7 +1237,7 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                         f.write(f"Detalhes: {detalhes}\n")
                         f.write(f"\nNota: Estas gravações foram classificadas pelo agente de IA\n")
                         f.write(f"após análise contextual completa (transcrição + metadados).\n")
-                        f.write(f"\nDiferente das classificações por CSV, heurísticas),\n")
+                        f.write(f"\nDiferente das classificações por regras (RAG, CSV, heurísticas),\n")
                         f.write(f"estas requereram processamento via API de LLM.\n")
                 
             if file_path and os.path.exists(file_path):
@@ -1237,7 +1309,7 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
             except Exception as e:
                 print(f"⚠️ Erro ao ler CSV existente para retomada: {e}. Iniciando do zero processamento dos faltantes.")
 
-        # Filtra arquivos quliza paths)
+        # Filtra arquivos que REALMENTE precisam ser processados (normaliza paths)
         files_to_process = []
         for f in files:
             abs_path = os.path.abspath(f)
@@ -1311,7 +1383,8 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
             try:
                 print("\n🧠 Iniciando revisão automática via IA...")
                 # O script ai_reviewer usa o path relativo da biblioteca google-genai
-                ai_reviewer.run_audit(output_csv e:
+                ai_reviewer.run_audit(output_csv)
+            except Exception as e:
                 print(f"⚠️ Erro ao gerar AI Review: {e}")
         else:
             print("\n⚠️ Script ai_reviewer não encontrado. Pulando revisão de IA.")
@@ -1354,4 +1427,3 @@ if __name__ == "__main__":
     # Instancia a versão Smart
     classifier = SmartCallClassifier(api_key=args.api_key)
     classifier.process_batch(args.input_path, args.output, organize=args.organize)
-

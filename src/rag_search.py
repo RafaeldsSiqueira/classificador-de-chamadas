@@ -319,16 +319,19 @@ class RagSearchEngine:
         return result
 
     def _search_chroma(self, text: str, threshold: float, n_results: int = 3) -> Tuple[Optional[Dict], float]:
-        if self.collection is None or self.collection.count() == 0:
-            return None, 0.0
-
-        enriched_text = self.chunker.build_rich_representation(text)
-
-        query_vec = self.get_embedding(enriched_text)
-        if not query_vec:
+        if self.collection is None:
             return None, 0.0
 
         try:
+            if self.collection.count() == 0:
+                return None, 0.0
+
+            enriched_text = self.chunker.build_rich_representation(text)
+            query_vec = self.get_embedding(enriched_text)
+            
+            if not query_vec:
+                return None, 0.0
+
             actual_n = min(n_results, self.collection.count())
             results = self.collection.query(
                 query_embeddings=[query_vec],
@@ -336,7 +339,36 @@ class RagSearchEngine:
                 include=["documents", "metadatas", "distances"],
             )
         except Exception as e:
-            logger.error(f"RAG: Erro na query ChromaDB: {e}")
+            err_str = str(e).lower()
+            # Erro típico após rebuild: coleção foi recriada com novo UUID
+            if "does not exist" in err_str or "collection" in err_str:
+                logger.warning(f"RAG: Coleção inválida ({e}). Reconectando ao ChromaDB...")
+                try:
+                    import chromadb
+                    self.chroma_client = chromadb.PersistentClient(path=CHROMA_DB_PATH)
+                    self.collection = self.chroma_client.get_or_create_collection(
+                        name=COLLECTION_NAME,
+                        metadata={"hnsw:space": "cosine"},
+                    )
+                    _query_cache.clear()
+                    logger.info(f"RAG: Reconectado com sucesso ({self.collection.count()} entradas).")
+                    # Retenta a busca com a nova conexão
+                    if self.collection.count() > 0:
+                        enriched_retry = self.chunker.build_rich_representation(text)
+                        qvec_retry = self.get_embedding(enriched_retry)
+                        if qvec_retry:
+                            n_retry = min(n_results, self.collection.count())
+                            return self._parse_chroma_results(
+                                self.collection.query(
+                                    query_embeddings=[qvec_retry],
+                                    n_results=n_retry,
+                                    include=["documents", "metadatas", "distances"],
+                                ),
+                                threshold
+                            )
+                except Exception as reconnect_err:
+                    logger.error(f"RAG: Falha ao reconectar ({reconnect_err}). Caindo para JSON.")
+                    self._load_kb()
             return None, 0.0
 
         if not results["ids"] or not results["ids"][0]:
@@ -352,7 +384,34 @@ class RagSearchEngine:
             if score > best_score:
                 best_score = score
                 if score >= threshold:
-                    meta = results["metadatas"][0][i]
+                    meta = results["metadatas"][0][i] or {}
+                    doc = results["documents"][0][i]
+                    best_match = {
+                        "padrao": meta.get("padrao", ""),
+                        "texto": doc,
+                        "classificacao": meta.get("classificacao", ""),
+                        "origem": meta.get("origem", ""),
+                        "score": score,
+                    }
+
+        return best_match, best_score
+
+    def _parse_chroma_results(self, results, threshold: float) -> Tuple[Optional[Dict], float]:
+        """Extrai o melhor match de um resultado bruto do ChromaDB."""
+        if not results["ids"] or not results["ids"][0]:
+            return None, 0.0
+
+        best_match = None
+        best_score = -1.0
+
+        for i in range(len(results["ids"][0])):
+            distance = results["distances"][0][i]
+            score = float(1.0 - distance / 2.0)
+
+            if score > best_score:
+                best_score = score
+                if score >= threshold:
+                    meta = results["metadatas"][0][i] or {}
                     doc = results["documents"][0][i]
                     best_match = {
                         "padrao": meta.get("padrao", ""),
@@ -459,4 +518,3 @@ if __name__ == "__main__":
     match, score = rag.search(test_text)
     print(f"Match: {match['padrao'] if match else 'None'} (Score: {score:.4f})")
     print("Cache stats:", rag.cache_stats())
-

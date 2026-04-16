@@ -706,10 +706,9 @@ class CallClassifier:
 
         # OTIMIZAÇÃO (v3.4): Verifica RAG antes para pular Diarização se for máquina óbvia
         rag_skip_diarization = False
+        rag_final_verdict = None   # Sinal para encerrar pipeline inteiro
         if len(text) > 10:
             try:
-                # Normaliza e verifica RAG com threshold OTIMIZADO (0.60)
-                # Lógica Turbo: Se parece 60% com máquina conhecida, não perde tempo diarizando
                 norm_rag = self.normalize_text_for_rag(text_normalized)
                 match_early, score_early = None, 0.0
                 try:
@@ -719,12 +718,44 @@ class CallClassifier:
                     logging.error(f"Erro na busca RAG (Early Check): {e}")
                 
                 if match_early:
-                    print(f"   ⚡ RAG Confiança Turbo ({score_early:.2f} - {match_early['padrao']}) - Pulando Diarização")
+                    padrao_nome = match_early.get('padrao', '')
+                    cat_rag = match_early.get('classificacao', '').upper()
+                    print(f"   ⚡ RAG Confiança Turbo ({score_early:.2f} - {padrao_nome}) - Pulando Diarização")
+                    print(f"   🎯 RAG HIT: {padrao_nome} (Score: {score_early:.3f})")
                     rag_skip_diarization = True
+                    
+                    # ─── VEREDITO FINAL RAG ────────────────────────────────────────────
+                    # Score alto (≥0.72) + categoria de máquina conhecida = decisão IMEDIATA
+                    # Não precisa de forensics nem LLM — padrão acústico já confirmado
+                    CATEGORIAS_MAQUINA = {"ATENDIMENTO DE MÁQUINA", "CAIXA POSTAL", "VOICEMAIL",
+                                          "ANÚNCIO DE OPERADORA", "ATENDIMENTO ELETRONICO",
+                                          "ATENDIMENTO ELETRÔNICO"}
+                    if score_early >= 0.72 and cat_rag in CATEGORIAS_MAQUINA:
+                        print(f"   🏆 VEREDITO FINAL RAG: {cat_rag} (Score: {score_early:.3f} ≥ 0.72) → Encerrando pipeline!")
+                        rag_final_verdict = cat_rag
+                    elif score_early >= 0.72 and not cat_rag:
+                        # Padrão sem categoria mas com score alto → assume máquina (regra de negócio)
+                        print(f"   🏆 VEREDITO FINAL RAG: ATENDIMENTO DE MÁQUINA (sem categoria, Score: {score_early:.3f})")
+                        rag_final_verdict = "ATENDIMENTO DE MÁQUINA"
+                    # ──────────────────────────────────────────────────────────────────
             except Exception as e:
-                # Se falhar o early check, segue vida normal
                 print(f"Erro no RAG early check: {e}")
                 pass
+
+        # ─── RETORNO ANTECIPADO: RAG com veredito definitivo ──────────────────────
+        if rag_final_verdict:
+            result["categoria"] = rag_final_verdict
+            result["classificacao"] = rag_final_verdict
+            result["rag_final_verdict"] = rag_final_verdict  # Flag lido pelo classifier_llm.py
+            result["confianca"] = "ALTA"
+            result["metodo"] = f"RAG Acústico ({match_early.get('padrao', '')}: {score_early:.2f})"
+            result["padrao_rag"] = match_early.get('padrao', '')
+            result["num_speakers"] = 0
+            result["trocas_turno"] = 0
+            result["score_sintetico"] = score_early
+            result["detalhes"] = f"Padrão acústico '{match_early.get('padrao', '')}' reconhecido com similaridade {score_early:.1%}. Classificação direta por RAG sem necessidade de análise adicional."
+            return result
+        # ──────────────────────────────────────────────────────────────────────────
 
         # 4. Diarização (Identificação de Falantes) - v3.3
         # Executa se tiver transcrição original (áudio audível) e duração > 3s
@@ -1544,4 +1575,3 @@ if __name__ == "__main__":
 
     classifier = CallClassifier()
     classifier.process_batch(args.input_path, args.output, organize=args.organize)
-

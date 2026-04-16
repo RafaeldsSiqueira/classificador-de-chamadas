@@ -24,10 +24,10 @@ class RAGBuilder:
         print("Carregando Whisper...")
         self.whisper = WhisperModel("small", device="cpu", compute_type="int8")
         
-        # Sentence Transformers (Local)
+        # Sentence Transformers (Local) - ALINHADO COM O rag_search.py
         print("Configurando Sentence Transformers (Local)...")
-        # all-MiniLM-L6-v2 é rápido e eficiente para RAG (384 dims)
-        self.embedding_model = SentenceTransformer("all-MiniLM-L6-v2")
+        self.embedding_model = SentenceTransformer("paraphrase-multilingual-MiniLM-L12-v2")
+        self.dim_esperada = 384
         print("✅ Embeddings Locais prontos!")
         
         self.rag_data = []
@@ -39,7 +39,22 @@ class RAGBuilder:
             try:
                 with open(json_path, 'r', encoding='utf-8') as f:
                     self.rag_data = json.load(f)
+                
                 print(f"📦 Base existente carregada: {len(self.rag_data)} padrões na memória externa!")
+                
+                # Validação e Correção de Embeddings Legados (Evita o Inconsistent Dimensions no Chroma)
+                corrigidos = 0
+                for item in self.rag_data:
+                    vec = item.get("embedding", [])
+                    # Se não tem embedding, tem tamanho errado, ou vamos forçar recálculo por segurança
+                    # O text pode existir e a gente gera um novo na hora para parear com o modelo atual
+                    if not vec or len(vec) != self.dim_esperada:
+                        if item.get("texto"):
+                            item["embedding"] = self.gerar_embedding(item["texto"])
+                            corrigidos += 1
+                if corrigidos > 0:
+                    print(f"🔧 Recalculados {corrigidos} embeddings (incompatibilidade com modelo atual detectada).")
+                    
             except Exception as e:
                 print(f"⚠️ Erro ao carregar base existente (iniciando do zero): {e}")
     
@@ -62,12 +77,16 @@ class RAGBuilder:
             print(f"   ❌ Erro ao gerar embedding: {e}")
             return None
     
-    def processar_pasta_padrao(self, padrao_path, padrao_nome):
+    def processar_pasta_padrao(self, padrao_path, padrao_nome, force_padrao=None):
         """Processa todos os áudios de um padrão"""
-        # Verifica se o padrão já existe na memória para pular transcrição pesada
-        if any(item.get('padrao') == padrao_nome for item in self.rag_data):
-            print(f"   ⏭️  Padrão '{padrao_nome}' já existente. Pulando transcrição...")
-            return True
+        # Se for o padrão especificamente forçado pela API, remove da memória para obrigar a recalcular e pegar nova Categoria
+        if force_padrao and padrao_nome == force_padrao:
+             self.rag_data = [item for item in self.rag_data if item.get('padrao') != padrao_nome]
+        else:
+             # Verifica se o padrão já existe na memória para pular transcrição pesada
+             if any(item.get('padrao') == padrao_nome for item in self.rag_data):
+                 print(f"   ⏭️  Padrão '{padrao_nome}' já existente. Pulando transcrição...")
+                 return True
             
         print(f"\n📁 Processando NOVO padrão: {padrao_nome}")
         
@@ -92,12 +111,24 @@ class RAGBuilder:
             texto_combinado = " ".join(transcricoes)
             print(f"   🧠 Gerando embedding...")
             
+            # Tenta ler categoria enviada via API Frontend
+            classificacao = ""
+            meta_path = os.path.join(padrao_path, "metadata.json")
+            if os.path.exists(meta_path):
+                try:
+                    with open(meta_path, "r", encoding="utf-8") as fm:
+                         meta = json.load(fm)
+                         classificacao = meta.get("categoria", "")
+                except Exception:
+                    pass
+            
             embedding = self.gerar_embedding(texto_combinado)
             if embedding:
                 novo_item = {
                     'padrao': padrao_nome,
                     'texto': texto_combinado,
                     'embedding': embedding,
+                    'classificacao': classificacao,
                     'origem': 'audios_organizados'
                 }
                 
@@ -112,7 +143,7 @@ class RAGBuilder:
         print(f"   ⚠️  Padrão não adicionado (sem transcrições válidas)")
         return False
     
-    def construir_de_pasta(self, base_path):
+    def construir_de_pasta(self, base_path, force_padrao=None):
         """Constrói RAG a partir da pasta com padrões organizados"""
         print("="*70)
         print("🚀 CONSTRUINDO RAG A PARTIR DOS ÁUDIOS ORGANIZADOS")
@@ -130,7 +161,7 @@ class RAGBuilder:
         
         for padrao in padroes:
             padrao_path = os.path.join(base_path, padrao)
-            if self.processar_pasta_padrao(padrao_path, padrao):
+            if self.processar_pasta_padrao(padrao_path, padrao, force_padrao=force_padrao):
                 sucesso += 1
             else:
                 falhas += 1
@@ -292,6 +323,8 @@ if __name__ == "__main__":
                        help='Pasta com os áudios organizados por padrão')
     parser.add_argument('--output', default='data/vector_store.json',
                        help='Arquivo de saída')
+    parser.add_argument('--force_padrao', default=None,
+                       help='Invalida e força recálculo de um padrão com esse exato diretório')
     
     args = parser.parse_args()
     
@@ -304,7 +337,7 @@ if __name__ == "__main__":
             print(f"⚠️ Pasta de áudios não encontrada: {args.pasta}")
             print("⚠️ Reconstruindo o banco de alta performance (ChromaDB) apenas a partir do backup JSON existente...")
         else:
-            builder.construir_de_pasta(args.pasta)
+            builder.construir_de_pasta(args.pasta, force_padrao=args.force_padrao)
         
         builder.salvar(args.output)
         
@@ -316,5 +349,4 @@ if __name__ == "__main__":
         print("\n💡 Próximos passos:")
         print("   1. Testar: python3 tests/test_30_com_metadata.py")
         print("   2. Adicionar mais: python3 scripts/reconstruir_rag.py --modo manual")
-
 

@@ -413,6 +413,20 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
             print(f"   🤫 Silêncio detectado (RMS: {result.get('rms',0):.5f}) - Respeitando veredito e pulando Forense.")
             return result
         # ──────────────────────────────────────────────────────────────────────────
+
+        # ─── GUARD RAG: Veredito Final do RAG encerra todo o pipeline ─────────────
+        # Se o classifier.py já definiu rag_final_verdict, não há nada a processar aqui.
+        # RAG Acústico com score ≥ 0.72 é mais confiável que forensics ou LLM para padrões conhecidos.
+        if result.get("rag_final_verdict"):
+            cat_rag = result["rag_final_verdict"]
+            padrao_rag = result.get("padrao_rag", "")
+            score_rag = result.get("score_sintetico", 0.0)
+            print(f"   🏆 RAG GUARD: Veredito '{cat_rag}' de '{padrao_rag}' (Score={score_rag:.3f}) — Forense e LLM ignorados.")
+            result["categoria"] = cat_rag
+            result["classificacao"] = cat_rag
+            result["confianca"] = "ALTA"
+            return result
+        # ──────────────────────────────────────────────────────────────────────────
         
         if duration >= 5.0:
             # Garante que o diarizador está carregado (Lazy Loading)
@@ -588,32 +602,85 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
         should_skip = any(keyword in classification_upper for keyword in skip_keywords)
         
         # CORREÇÃO PÓS-ANÁLISE (User Feedback):
-        # Se foi classificado como "LIGAÇÃO MUDA" mas tem texto de caixa postal,
-        # O sistema original (baseado em RMS/Zero Crossing) pode ter achado que era mudo,
-        # mas o Whisper transcreveu algo. Nesse caso, NÃO devemos pular.
-        # Devemos forçar uma reanálise ou correção direta.
+        # Regra determinística universal: qualquer transcrição com texto inequívoco de
+        # voicemail/caixa postal/redirecionamento é ATENDIMENTO DE MÁQUINA — independente
+        # do que o forense ou o LLM disseram. Texto de máquina é evidência direta.
         transcricao_lower = result.get("transcricao", "").lower().strip()
-        
+
+        # ─── Keywords de Voicemail / Caixa Postal / Redirecionamento ──────────────
+        # Inclui todas as variações encontradas em campo (operadoras BR + ERPs + PABX)
         keywords_caixa_postal = [
-            "deixe sua mensagem", 
+            # Deixar mensagem
+            "deixe sua mensagem",
             "deixe a sua mensagem",
-            "após o sinal", 
-            "apos o sinal", 
-            "enviar uma mensagem",
-            "gravar um recado", 
-            "caixa postal",
+            "deixe seu recado",
+            "deixe uma mensagem",
+            "deixar uma mensagem",
+            "deixar seu recado",
+            "grave sua mensagem",
+            "grave seu recado",
+            "gravar um recado",
+            "gravar uma mensagem",
+            "grave uma mensagem",
+            "pode gravar",
+            # Após o sinal/bip
+            "após o sinal",
+            "apos o sinal",
+            "após o bip",
+            "apos o bip",
+            "após o beep",
+            "apos o beep",
             "cobrada após o bip",
-            "recado",
-            "mensagem de voz"
+            "cobrada apos o bip",
+            # Caixa postal / correio de voz
+            "caixa postal",
+            "caixa de mensagens",
+            "correio de voz",
+            "correio vocal",
+            "mensagem de voz",
+            "voicemail",
+            "voice mail",
+            "voice-mail",
+            # Encaminhamento (variações de campo detectadas)
+            "encaminhada ao voicemail",
+            "encaminhada ao voice mail",
+            "encaminhada ao correio de voz",
+            "encaminhada a caixa postal",
+            "encaminhada à caixa postal",
+            "encaminhada para a caixa postal",
+            "encaminhada para a caixa de mensagens",
+            "encaminhada para o sistema de gravação",
+            "foi encaminhada",
+            "sua ligação foi encaminhada",
+            "sua chamada foi encaminhada",
+            "sua chamada está sendo encaminhada",
+            "sua chamada será encaminhada",
+            "ligação foi encaminhada",
+            "chamada foi encaminhada",
+            # Enviar mensagem
+            "enviar uma mensagem",
+            "enviar seu recado",
+            "enviar uma mensagem de voz",
+            # Outros padrões de secretária / atendedor
+            "não está disponível",
+            "não está disponivel",
+            "nao esta disponivel",
+            "momento não pode atender",
+            "no momento não pode",
+            "no momento nao pode",
+            "tente ligar mais tarde",
+            "ligue mais tarde",
         ]
-        
+        # ─────────────────────────────────────────────────────────────────────────
+
         has_voicemail_text = any(k in transcricao_lower for k in keywords_caixa_postal)
-        
-        if "LIGAÇÃO MUDA" in classification_upper and has_voicemail_text:
-            print(f"   ⚠️ CORREÇÃO: 'Ligação Muda' com texto de caixa postal detectado. Forçando reclassificação.")
-            # Força mudança direta para poupar LLM (regra determinística)
+
+        # REGRA UNIVERSAL: intercepta qualquer classificação quando texto é de voicemail
+        # (não apenas LIGAÇÃO MUDA — também pega casos onde o LLM errou)
+        if has_voicemail_text:
+            print(f"   ⚠️ VETO VOICEMAIL: Texto inequívoco de caixa postal/redirecionamento detectado. Forçando MÁQUINA.")
             result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
-            result["detalhes"] += " [Auto-Correction: Texto de Caixa Postal em 'Ligação Muda']"
+            result["detalhes"] = result.get("detalhes", "") + " [VETO VOICEMAIL: Texto de redirecionamento/caixa postal detectado na transcrição]"
             return self.normalize_result(result)
 
         # Regra para evitar falso positivo de HUMANO em URA específica (Feedback da IA Review)
