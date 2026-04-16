@@ -239,7 +239,10 @@ async def audio_triage(file: UploadFile = File(...)):
 
 @app.get("/v1/audio/play/{filename}", tags=["Media"], summary="Stream de Áudio para o Player do Front-End")
 async def play_audio(filename: str):
+    import os
     import glob
+    import subprocess
+    import tempfile
     from fastapi.responses import StreamingResponse, FileResponse
     from fastapi import HTTPException
 
