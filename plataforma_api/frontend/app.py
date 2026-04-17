@@ -983,7 +983,16 @@ def show_rag_manager():
             else:
                 nome_padrao = st.text_input("Nome do Novo Padrão", placeholder="Ex: ura_santander_nova")
         with col_cat:
-            categoria = st.selectbox("Classificação Esperada", ["ATENDIMENTO DE MÁQUINA", "ANÚNCIO DE OPERADORA", "CLIENTE MUDO"])
+            categoria = st.selectbox(
+                "Classificação Esperada",
+                [
+                    "ATENDIMENTO DE MÁQUINA",
+                    "ATENDIMENTO HUMANO",        # ← NOVO: diálogos humanos reais
+                    "ANÚNCIO DE OPERADORA",
+                    "CLIENTE MUDO",
+                ],
+                help="Selecione o tipo correto do padrão que está sendo cadastrado."
+            )
             
         st.markdown("<br>", unsafe_allow_html=True)    
         files_add = st.file_uploader("Áudios de Exemplo (Arraste aqui)", type=["wav", "mp3"], accept_multiple_files=True, key="rag_add_uploader")

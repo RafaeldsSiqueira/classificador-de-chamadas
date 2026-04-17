@@ -76,7 +76,7 @@ class RAGBuilder:
         except Exception as e:
             print(f"   ❌ Erro ao gerar embedding: {e}")
             return None
-    
+
     def processar_pasta_padrao(self, padrao_path, padrao_nome, force_padrao=None):
         """Processa todos os áudios de um padrão"""
         # Se for o padrão especificamente forçado pela API, remove da memória para obrigar a recalcular e pegar nova Categoria
@@ -109,16 +109,18 @@ class RAGBuilder:
         # Combina todas as transcrições do padrão
         if transcricoes:
             texto_combinado = " ".join(transcricoes)
-            print(f"   🧠 Gerando embedding...")
+            print(f"   🧐 Gerando embedding...")
             
-            # Tenta ler categoria enviada via API Frontend
+            # Tenta ler categoria e classificacao_esperada enviadas via API Frontend ou metadata.json
             classificacao = ""
+            classificacao_esperada = ""
             meta_path = os.path.join(padrao_path, "metadata.json")
             if os.path.exists(meta_path):
                 try:
                     with open(meta_path, "r", encoding="utf-8") as fm:
                          meta = json.load(fm)
                          classificacao = meta.get("categoria", "")
+                         classificacao_esperada = meta.get("classificacao_esperada", "")
                 except Exception:
                     pass
             
@@ -129,6 +131,7 @@ class RAGBuilder:
                     'texto': texto_combinado,
                     'embedding': embedding,
                     'classificacao': classificacao,
+                    'classificacao_esperada': classificacao_esperada,
                     'origem': 'audios_organizados'
                 }
                 
@@ -171,11 +174,13 @@ class RAGBuilder:
         print(f"❌ Padrões falhados: {falhas}")
         print("="*70)
     
-    def adicionar_manual(self, padrao_nome, texto_exemplo, classificacao):
+    def adicionar_manual(self, padrao_nome, texto_exemplo, classificacao, classificacao_esperada=""):
         """Adiciona padrão manualmente"""
         print(f"\n➕ Adicionando padrão manual: {padrao_nome}")
         print(f"   Texto: {texto_exemplo}")
         print(f"   Classificação: {classificacao}")
+        if classificacao_esperada:
+            print(f"   Expected: {classificacao_esperada}")
         
         embedding = self.gerar_embedding(texto_exemplo)
         if embedding:
@@ -184,6 +189,7 @@ class RAGBuilder:
                 'texto': texto_exemplo,
                 'embedding': embedding,
                 'classificacao': classificacao,
+                'classificacao_esperada': classificacao_esperada,
                 'origem': 'manual'
             }
             
@@ -224,6 +230,7 @@ class RAGBuilder:
                 metadatas.append({
                     "padrao": padrao,
                     "classificacao": item.get("classificacao", ""),
+                    "classificacao_esperada": item.get("classificacao_esperada", ""),
                     "origem": item.get("origem", "reconstruido"),
                 })
 

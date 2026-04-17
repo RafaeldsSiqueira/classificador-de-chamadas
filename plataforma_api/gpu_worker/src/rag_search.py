@@ -457,10 +457,22 @@ class RagSearchEngine:
         _query_cache.clear()
         logger.info("RAG: Caches limpos.")
 
-    def chunk_and_index(self, text: str, padrao: str, classificacao: str, origem: str = "") -> List[str]:
+    def chunk_and_index(
+        self,
+        text: str,
+        padrao: str,
+        classificacao: str,
+        origem: str = "",
+        classificacao_esperada: str = "",
+    ) -> List[str]:
         """
         Chunking semântico + indexação no ChromaDB.
         Retorna lista de IDs indexados.
+
+        :param classificacao_esperada: Ground truth / rótulo supervisionado do exemplo.
+            Use para exemplos confirmados manualmente (ex: 'HUMANO CONFIRMADO',
+            'ATENDIMENTO DE MÁQUINA CONFIRMADO'). Permite ao sistema saber se um
+            match RAG é um padrão positivo ou um contraexemplo negativo.
         """
         if self._use_fallback or self.collection is None:
             logger.warning("RAG: Chunk+Index disponível apenas com ChromaDB.")
@@ -468,7 +480,8 @@ class RagSearchEngine:
 
         chunks = self.chunker.chunk(
             text,
-            metadata={"padrao": padrao, "classificacao": classificacao, "origem": origem}
+            metadata={"padrao": padrao, "classificacao": classificacao,
+                      "origem": origem, "classificacao_esperada": classificacao_esperada}
         )
 
         ids = []
@@ -494,6 +507,7 @@ class RagSearchEngine:
             metas.append({
                 "padrao": padrao,
                 "classificacao": classificacao,
+                "classificacao_esperada": classificacao_esperada,
                 "origem": origem,
                 "chunk_index": chunk.get("chunk_index", 0),
                 "total_chunks": chunk.get("total_chunks", 1),
@@ -504,7 +518,10 @@ class RagSearchEngine:
             try:
                 self.collection.upsert(ids=ids, documents=docs, metadatas=metas, embeddings=embeddings)
                 _query_cache.clear()
-                logger.info(f"RAG: {len(ids)} chunks indexados para padrão '{padrao}'.")
+                logger.info(
+                    f"RAG: {len(ids)} chunks indexados para padrão '{padrao}'"
+                    + (f" [esperado: {classificacao_esperada}]" if classificacao_esperada else "")
+                )
             except Exception as e:
                 logger.error(f"RAG: Erro ao indexar chunks: {e}")
 
