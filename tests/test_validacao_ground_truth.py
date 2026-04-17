@@ -39,7 +39,28 @@ CATEGORY_MAPPING = {
     "thd_-_atendimento_de_máquina": "atendimento de maquina",
     "thd_-_atendimento_de_padrão_conhecido": "atendimento de padrão conhecido",
     "thd_-_cliente_mudo": "cliente mudo",
-    "thd_-_ligação_muda": "ligação muda"
+    "thd_-_ligação_muda": "ligação muda",
+    "thd_-_atendimento_humano": "atendimento humano",          # ← NOVO
+    "thd_-_atendimento_de_humano": "atendimento humano",       # ← alias
+}
+
+# Normalização dos labels preditos → ground truth equivalente
+# Cobre variações como 'IA: ATENDIMENTO HUMANO', 'ATENDIMENTO HUMANO', etc.
+PREDICTED_NORMALIZATION = {
+    "atendimento humano": "atendimento humano",
+    "ia: atendimento humano": "atendimento humano",
+    "humano": "atendimento humano",
+    "atendimento de maquina": "atendimento de maquina",
+    "ia: atendimento de maquina": "atendimento de maquina",
+    "atendimento de máquina": "atendimento de maquina",
+    "maquina": "atendimento de maquina",
+    "atendimento de padrão conhecido": "atendimento de padrão conhecido",
+    "padrão conhecido": "atendimento de padrão conhecido",
+    "anuncio da operadora": "anuncio da operadora",
+    "anúncio da operadora": "anuncio da operadora",
+    "cliente mudo": "cliente mudo",
+    "ligação muda": "ligação muda",
+    "ligacao muda": "ligação muda",
 }
 
 class GroundTruthValidator:
@@ -120,10 +141,16 @@ class GroundTruthValidator:
             try:
                 # Classifica
                 result = self.classifier.classify(caminho)
-                predicted = result.get("classificacao", "error")
-                
-                print(f"   Predição: {predicted}")
-                
+                predicted_raw = result.get("classificacao", "error")
+
+                # Normaliza label predito para comparar com ground truth
+                predicted = PREDICTED_NORMALIZATION.get(
+                    predicted_raw.lower().strip(), predicted_raw.lower().strip()
+                )
+
+                print(f"   Predição (raw): {predicted_raw}")
+                print(f"   Predição (norm): {predicted}")
+
                 # Verifica acerto
                 is_correct = (predicted == gt_category)
                 status = "✅ CORRETO" if is_correct else "❌ ERRO"

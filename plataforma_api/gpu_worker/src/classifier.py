@@ -1278,6 +1278,12 @@ class CallClassifier:
                     result["origem_conhecida"] = False
                     result["candidato_rag"] = True
                 return result
+            
+            # 🛡️ PROTEÇÃO: Se a heurística forte já detectou uma URA (Auto-Correction), não sobrescreva.
+            if "[Auto-Correction:" in result.get("detalhes", "") and result.get("classificacao", "") == "ATENDIMENTO DE MÁQUINA":
+                # Preserva a nossa detecção definitiva sem empurrar para o LLM.
+                return result
+
             # Beep sem transcrição → ambíguo, delegar ao LLM
             if transc_vazia:
                 result["classificacao"] = "DESCONHECIDO"

@@ -76,13 +76,17 @@ class RAGBuilder:
         except Exception as e:
             print(f"   ❌ Erro ao gerar embedding: {e}")
             return None
-    
-    def processar_pasta_padrao(self, padrao_path, padrao_nome):
+
+    def processar_pasta_padrao(self, padrao_path, padrao_nome, force_padrao=None):
         """Processa todos os áudios de um padrão"""
-        # Verifica se o padrão já existe na memória para pular transcrição pesada
-        if any(item.get('padrao') == padrao_nome for item in self.rag_data):
-            print(f"   ⏭️  Padrão '{padrao_nome}' já existente. Pulando transcrição...")
-            return True
+        # Se for o padrão especificamente forçado pela API, remove da memória para obrigar a recalcular e pegar nova Categoria
+        if force_padrao and padrao_nome == force_padrao:
+             self.rag_data = [item for item in self.rag_data if item.get('padrao') != padrao_nome]
+        else:
+             # Verifica se o padrão já existe na memória para pular transcrição pesada
+             if any(item.get('padrao') == padrao_nome for item in self.rag_data):
+                 print(f"   ⏭️  Padrão '{padrao_nome}' já existente. Pulando transcrição...")
+                 return True
             
         print(f"\n📁 Processando NOVO padrão: {padrao_nome}")
         
@@ -105,7 +109,20 @@ class RAGBuilder:
         # Combina todas as transcrições do padrão
         if transcricoes:
             texto_combinado = " ".join(transcricoes)
-            print(f"   🧠 Gerando embedding...")
+            print(f"   🧐 Gerando embedding...")
+            
+            # Tenta ler categoria e classificacao_esperada enviadas via API Frontend ou metadata.json
+            classificacao = ""
+            classificacao_esperada = ""
+            meta_path = os.path.join(padrao_path, "metadata.json")
+            if os.path.exists(meta_path):
+                try:
+                    with open(meta_path, "r", encoding="utf-8") as fm:
+                         meta = json.load(fm)
+                         classificacao = meta.get("categoria", "")
+                         classificacao_esperada = meta.get("classificacao_esperada", "")
+                except Exception:
+                    pass
             
             embedding = self.gerar_embedding(texto_combinado)
             if embedding:
@@ -113,6 +130,8 @@ class RAGBuilder:
                     'padrao': padrao_nome,
                     'texto': texto_combinado,
                     'embedding': embedding,
+                    'classificacao': classificacao,
+                    'classificacao_esperada': classificacao_esperada,
                     'origem': 'audios_organizados'
                 }
                 
@@ -127,7 +146,7 @@ class RAGBuilder:
         print(f"   ⚠️  Padrão não adicionado (sem transcrições válidas)")
         return False
     
-    def construir_de_pasta(self, base_path):
+    def construir_de_pasta(self, base_path, force_padrao=None):
         """Constrói RAG a partir da pasta com padrões organizados"""
         print("="*70)
         print("🚀 CONSTRUINDO RAG A PARTIR DOS ÁUDIOS ORGANIZADOS")
@@ -145,7 +164,7 @@ class RAGBuilder:
         
         for padrao in padroes:
             padrao_path = os.path.join(base_path, padrao)
-            if self.processar_pasta_padrao(padrao_path, padrao):
+            if self.processar_pasta_padrao(padrao_path, padrao, force_padrao=force_padrao):
                 sucesso += 1
             else:
                 falhas += 1
@@ -155,11 +174,13 @@ class RAGBuilder:
         print(f"❌ Padrões falhados: {falhas}")
         print("="*70)
     
-    def adicionar_manual(self, padrao_nome, texto_exemplo, classificacao):
+    def adicionar_manual(self, padrao_nome, texto_exemplo, classificacao, classificacao_esperada=""):
         """Adiciona padrão manualmente"""
         print(f"\n➕ Adicionando padrão manual: {padrao_nome}")
         print(f"   Texto: {texto_exemplo}")
         print(f"   Classificação: {classificacao}")
+        if classificacao_esperada:
+            print(f"   Expected: {classificacao_esperada}")
         
         embedding = self.gerar_embedding(texto_exemplo)
         if embedding:
@@ -168,6 +189,7 @@ class RAGBuilder:
                 'texto': texto_exemplo,
                 'embedding': embedding,
                 'classificacao': classificacao,
+                'classificacao_esperada': classificacao_esperada,
                 'origem': 'manual'
             }
             
@@ -208,6 +230,7 @@ class RAGBuilder:
                 metadatas.append({
                     "padrao": padrao,
                     "classificacao": item.get("classificacao", ""),
+                    "classificacao_esperada": item.get("classificacao_esperada", ""),
                     "origem": item.get("origem", "reconstruido"),
                 })
 
@@ -307,6 +330,8 @@ if __name__ == "__main__":
                        help='Pasta com os áudios organizados por padrão')
     parser.add_argument('--output', default='data/vector_store.json',
                        help='Arquivo de saída')
+    parser.add_argument('--force_padrao', default=None,
+                       help='Invalida e força recálculo de um padrão com esse exato diretório')
     
     args = parser.parse_args()
     
@@ -319,7 +344,7 @@ if __name__ == "__main__":
             print(f"⚠️ Pasta de áudios não encontrada: {args.pasta}")
             print("⚠️ Reconstruindo o banco de alta performance (ChromaDB) apenas a partir do backup JSON existente...")
         else:
-            builder.construir_de_pasta(args.pasta)
+            builder.construir_de_pasta(args.pasta, force_padrao=args.force_padrao)
         
         builder.salvar(args.output)
         

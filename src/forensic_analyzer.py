@@ -261,8 +261,9 @@ def detect_early_beep(audio_path, duration_limit=2.5):
         if tone_end_frame is not None:
             start_sample = tone_end_frame * hop + win_size
             end_sample   = start_sample + int(0.35 * sr)
-            if end_sample <= len(y):
-                post_beep_segment = y[start_sample:end_sample]
+            if start_sample < len(y):
+                end_sample_actual = min(end_sample, len(y))
+                post_beep_segment = y[start_sample:end_sample_actual]
                 post_beep_rms = np.sqrt(np.mean(post_beep_segment**2))
                 # Silêncio após beep = energia cai para < 15% do global
                 silence_after_beep = post_beep_rms < (rms_global * 0.15)
@@ -271,6 +272,9 @@ def detect_early_beep(audio_path, duration_limit=2.5):
                     f"(global={rms_global:.4f}) → "
                     f"Silêncio={silence_after_beep}"
                 )
+            else:
+                silence_after_beep = True
+                logging.info("   Energia pós-beep: N/A (Fim do áudio) → Silêncio=True")
 
         # ─── 5. CLASSIFICAÇÃO: Usando duração + silêncio após ─────────────────
         #
@@ -297,9 +301,14 @@ def detect_early_beep(audio_path, duration_limit=2.5):
             logging.info(f"   ✅ Classificado como BEEP DE URA/CAIXA POSTAL (tom curto + silêncio pós)")
 
         elif tone_duration_s > 0.0:
-            # Tom detectado mas curto e seguido de fala → gravador PABX
-            beep_type = "PABX_RECORDER"
-            logging.info(f"   ℹ️  Classificado como BEEP DE GRAVAÇÃO PABX (curto={tone_duration_s:.3f}s, sem silêncio pós) → IGNORADO")
+            if silence_after_beep:
+                is_voicemail_beep = True
+                beep_type = "VOICEMAIL"
+                logging.info(f"   ✅ Classificado como BEEP DE URA/CAIXA (tom muito curto={tone_duration_s:.3f}s + silêncio pós)")
+            else:
+                # Tom detectado mas curto e seguido de fala → gravador PABX
+                beep_type = "PABX_RECORDER"
+                logging.info(f"   ℹ️  Classificado como BEEP DE GRAVAÇÃO PABX (curto={tone_duration_s:.3f}s, sem silêncio pós) → IGNORADO")
 
         return is_voicemail_beep, beep_type, peak_freq
 

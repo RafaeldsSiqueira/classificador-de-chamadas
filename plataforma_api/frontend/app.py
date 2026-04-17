@@ -715,7 +715,7 @@ def show_audit():
                 import base64
                 audio_basename = os.path.basename(audio_filename)
                 # Busca o áudio via API (server-side usando headers válidos de Auth)
-                audio_res = requests.get(f"{API_URL}/v1/audio/play/{audio_basename}", headers=api_headers(), timeout=10)
+                audio_res = requests.get(f"{API_URL}/v1/audio/play/{audio_basename}", headers=api_headers(), timeout=30)
                 if audio_res.status_code == 200:
                     # Converte o buffer do wav recebido para base64, contornando qualquer problema de CORS
                     b64_audio = base64.b64encode(audio_res.content).decode('utf-8')
@@ -983,7 +983,16 @@ def show_rag_manager():
             else:
                 nome_padrao = st.text_input("Nome do Novo Padrão", placeholder="Ex: ura_santander_nova")
         with col_cat:
-            categoria = st.selectbox("Classificação Esperada", ["ATENDIMENTO DE MÁQUINA", "ANÚNCIO DE OPERADORA", "CLIENTE MUDO"])
+            categoria = st.selectbox(
+                "Classificação Esperada",
+                [
+                    "ATENDIMENTO DE MÁQUINA",
+                    "ATENDIMENTO HUMANO",        # ← NOVO: diálogos humanos reais
+                    "ANÚNCIO DE OPERADORA",
+                    "CLIENTE MUDO",
+                ],
+                help="Selecione o tipo correto do padrão que está sendo cadastrado."
+            )
             
         st.markdown("<br>", unsafe_allow_html=True)    
         files_add = st.file_uploader("Áudios de Exemplo (Arraste aqui)", type=["wav", "mp3"], accept_multiple_files=True, key="rag_add_uploader")
@@ -992,12 +1001,46 @@ def show_rag_manager():
             if nome_padrao and files_add:
                 with st.spinner("Enviando áudios e atualizando base..."):
                     try:
+                        data_form = {
+                            "nome_padrao": nome_padrao,
+                            "categoria": categoria
+                        }
+                        files_data = [("files", (f.name, f.getvalue(), "audio/wav")) for f in files_add]
                         res = requests.post(f"{API_URL}/v1/admin/rag/add", headers=api_headers(), data=data_form, files=files_data, timeout=300)
                         if res.status_code == 200:
                             data = res.json()
                             if data.get("status") == "success":
                                 st.success(f"{data.get('message')}")
-                                st.info("Padrão foi injetado imediatamente! Ele já está ativo e constará na lista de Padrões Ativos na próxima atualização da tela.")
+                                
+                                import time
+                                status_placeholder = st.empty()
+                                
+                                # Faz o polling do status até a API terminar a variável global "is_building"
+                                processado_com_sucesso = False
+                                for _ in range(60): # máx 2 minutos de espera
+                                    time.sleep(2)
+                                    try:
+                                        s_res = requests.get(f"{API_URL}/v1/admin/rag/job_status", timeout=2)
+                                        if s_res.status_code == 200:
+                                            s_data = s_res.json()
+                                            if not s_data.get("is_building", False):
+                                                if s_data.get("last_return_code") == 0:
+                                                    status_placeholder.success("✅ Padrão Acústico Vetorizado! A base RAG foi atualizada com sucesso.")
+                                                elif s_data.get("last_return_code") is not None:
+                                                    status_placeholder.warning("⚠️ O processo finalizou, mas relatou avisos. Padrão pode ter sido salvo.")
+                                                processado_com_sucesso = True
+                                                break
+                                            else:
+                                                status_placeholder.info("⏳ O motor RAG ainda está transcrevendo e extraindo métricas matemáticas do áudio... (Não feche)")
+                                    except Exception:
+                                        pass
+                                
+                                if processado_com_sucesso:
+                                     # Esperar 1s e recarregar a tela para atualizar a tabela "Padrões Ativos"
+                                     time.sleep(1.5)
+                                     st.rerun()
+                                else:
+                                     status_placeholder.error("O acompanhamento expirou, confira nos logs se a vetorização travou.")
                             else:
                                 st.error(f"Falha ao injetar padrão: {data.get('message', 'Erro desconhecido')}")
                         else:

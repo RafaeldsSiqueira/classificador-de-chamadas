@@ -588,32 +588,85 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
         should_skip = any(keyword in classification_upper for keyword in skip_keywords)
         
         # CORREÇÃO PÓS-ANÁLISE (User Feedback):
-        # Se foi classificado como "LIGAÇÃO MUDA" mas tem texto de caixa postal,
-        # O sistema original (baseado em RMS/Zero Crossing) pode ter achado que era mudo,
-        # mas o Whisper transcreveu algo. Nesse caso, NÃO devemos pular.
-        # Devemos forçar uma reanálise ou correção direta.
+        # Regra determinística universal: qualquer transcrição com texto inequívoco de
+        # voicemail/caixa postal/redirecionamento é ATENDIMENTO DE MÁQUINA — independente
+        # do que o forense ou o LLM disseram. Texto de máquina é evidência direta.
         transcricao_lower = result.get("transcricao", "").lower().strip()
-        
+
+        # ─── Keywords de Voicemail / Caixa Postal / Redirecionamento ──────────────
+        # Inclui todas as variações encontradas em campo (operadoras BR + ERPs + PABX)
         keywords_caixa_postal = [
-            "deixe sua mensagem", 
+            # Deixar mensagem
+            "deixe sua mensagem",
             "deixe a sua mensagem",
-            "após o sinal", 
-            "apos o sinal", 
-            "enviar uma mensagem",
-            "gravar um recado", 
-            "caixa postal",
+            "deixe seu recado",
+            "deixe uma mensagem",
+            "deixar uma mensagem",
+            "deixar seu recado",
+            "grave sua mensagem",
+            "grave seu recado",
+            "gravar um recado",
+            "gravar uma mensagem",
+            "grave uma mensagem",
+            "pode gravar",
+            # Após o sinal/bip
+            "após o sinal",
+            "apos o sinal",
+            "após o bip",
+            "apos o bip",
+            "após o beep",
+            "apos o beep",
             "cobrada após o bip",
-            "recado",
-            "mensagem de voz"
+            "cobrada apos o bip",
+            # Caixa postal / correio de voz
+            "caixa postal",
+            "caixa de mensagens",
+            "correio de voz",
+            "correio vocal",
+            "mensagem de voz",
+            "voicemail",
+            "voice mail",
+            "voice-mail",
+            # Encaminhamento (variações de campo detectadas)
+            "encaminhada ao voicemail",
+            "encaminhada ao voice mail",
+            "encaminhada ao correio de voz",
+            "encaminhada a caixa postal",
+            "encaminhada à caixa postal",
+            "encaminhada para a caixa postal",
+            "encaminhada para a caixa de mensagens",
+            "encaminhada para o sistema de gravação",
+            "foi encaminhada",
+            "sua ligação foi encaminhada",
+            "sua chamada foi encaminhada",
+            "sua chamada está sendo encaminhada",
+            "sua chamada será encaminhada",
+            "ligação foi encaminhada",
+            "chamada foi encaminhada",
+            # Enviar mensagem
+            "enviar uma mensagem",
+            "enviar seu recado",
+            "enviar uma mensagem de voz",
+            # Outros padrões de secretária / atendedor
+            "não está disponível",
+            "não está disponivel",
+            "nao esta disponivel",
+            "momento não pode atender",
+            "no momento não pode",
+            "no momento nao pode",
+            "tente ligar mais tarde",
+            "ligue mais tarde",
         ]
-        
+        # ─────────────────────────────────────────────────────────────────────────
+
         has_voicemail_text = any(k in transcricao_lower for k in keywords_caixa_postal)
-        
-        if "LIGAÇÃO MUDA" in classification_upper and has_voicemail_text:
-            print(f"   ⚠️ CORREÇÃO: 'Ligação Muda' com texto de caixa postal detectado. Forçando reclassificação.")
-            # Força mudança direta para poupar LLM (regra determinística)
+
+        # REGRA UNIVERSAL: intercepta qualquer classificação quando texto é de voicemail
+        # (não apenas LIGAÇÃO MUDA — também pega casos onde o LLM errou)
+        if has_voicemail_text:
+            print(f"   ⚠️ VETO VOICEMAIL: Texto inequívoco de caixa postal/redirecionamento detectado. Forçando MÁQUINA.")
             result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
-            result["detalhes"] += " [Auto-Correction: Texto de Caixa Postal em 'Ligação Muda']"
+            result["detalhes"] = result.get("detalhes", "") + " [VETO VOICEMAIL: Texto de redirecionamento/caixa postal detectado na transcrição]"
             return self.normalize_result(result)
 
         # Regra para evitar falso positivo de HUMANO em URA específica (Feedback da IA Review)
@@ -819,8 +872,63 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
 
                     # 4.3 Pós-processamento Inteligente (Resgate de Limbo)
                     cat_ia = final_result.get("categoria", "OUTRO")
-                    
-                    # Garantia Absolute Pós-LLM: Se o Forense disse que é Robô, o LLM não pode reverter.
+                    tx_raw = result.get("transcricao", "").strip().lower()
+
+                    # ══════════════════════════════════════════════════════════════════
+                    # SALVAGUARDA DE TURNO TEXTUAL (Pyannote-Bypass)
+                    # Quando o Pyannote surdeja o 2º falante (falha em áudio comprimido),
+                    # a transcrição ainda revela a troca de interlocutores. Detectamos
+                    # padrões de pergunta→resposta de dois lados distintos.
+                    # Se confirmado: força HUMANO e blinda contra qualquer veto forense.
+                    # ══════════════════════════════════════════════════════════════════
+                    def detect_turno_reativo(texto):
+                        """
+                        Retorna True quando a transcrição contém padrão de diálogo bidirecional:
+                        uma chamada/pergunta E uma resposta de interlocutor diferente.
+                        """
+                        if not texto or len(texto.split()) < 6:
+                            return False
+                        # Padrões de abertura/chamada do lado A
+                        abertura = ["alô", "alo", "posso falar", "quem fala", "com quem fala",
+                                    "você ia", "eu ia", "tô ligando", "tava ligando"]
+                        # Padrões de resposta clara do lado B (diferente de quem chama)
+                        resposta_b = ["não pertence", "número errado", "engano", "não é daqui",
+                                      "errou", "não é aqui", "não conheço", "não tenho",
+                                      "pode deixar recado", "não posso atender", "deixa mensagem",
+                                      "quem gostaria de falar", "de onde está ligando",
+                                      "um momento", "aguarda", "transferindo",
+                                      "não vou levar", "não tenho interesse"]
+                        # Fechamento de diálogo (lado A fecha após ouvir resposta)
+                        fechamento = ["desculpe", "obrigado", "tá bom", "tudo bem",
+                                      "ok então", "entendi", "certo", "até mais"]
+
+                        tem_abertura = any(p in texto for p in abertura)
+                        tem_resposta = any(p in texto for p in resposta_b)
+                        tem_fechamento = any(p in texto for p in fechamento)
+
+                        # Diálogo confirmado: abertura + (resposta OU fechamento após resposta)
+                        return tem_abertura and (tem_resposta or tem_fechamento)
+
+                    turno_reativo_detectado = detect_turno_reativo(tx_raw)
+                    duracao_longa = result.get("duracao", 0.0) >= 8.0
+                    f_score_pre = result.get("forensic_score", 0.0)
+
+                    if turno_reativo_detectado and duracao_longa and f_score_pre < 0.80:
+                        # Pyannote falhou mas o texto prova o diálogo → forçar HUMANO
+                        print(f"   🛡️ SALVAGUARDA DE TURNO: Diálogo bidirecional detectado na transcrição "
+                              f"(Pyannote pode ter falhado). Score {f_score_pre:.2f} ignorado. → HUMANO")
+                        final_result["categoria"] = "HUMANO"
+                        final_result["razao"] = (
+                            f"SALVAGUARDA TEXTUAL: Troca de interlocutores confirmada na transcrição "
+                            f"(abertura + resposta de lado B + fechamento). "
+                            f"Score físico {f_score_pre:.2f} atribuído a beep de discador/codec, "
+                            f"não à qualidade da voz. Diarização possivelmente prejudicada pelo beep inicial. "
+                            + final_result.get("razao", "")
+                        )
+                        final_result["confianca"] = "ALTA"
+                        cat_ia = "HUMANO"
+
+                    # Garantia Absoluta Pós-LLM: Se o Forense disse que é Robô, o LLM não pode reverter.
                     # Hierarquia de vetos por força crescente de evidência forense:
                     if cat_ia == "HUMANO" or "HUMANO" in cat_ia:
                         f_score = result.get("forensic_score", 0.0)
@@ -836,18 +944,42 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                             "vou pagar", "já paguei", "não consigo", "me chama", "qual é",
                             "tá bom", "ta bom", "tá certo", "ta certo", "pode sim",
                             "senhor", "senhora", "cpf", "boleto", "quitar", "veículo",
+                            "posso falar", "desculpe", "desculpe o incômodo", "não pertence",
+                            "esse número", "número errado", "engano", "você ia",
                         ]
                         has_strong_human_kw = any(kw in tx_lower for kw in keywords_humano_fortes)
 
-                        if f_score >= 0.35:
+                        # ── PROTEÇÃO ANTI-VETO: Diálogo Reativo Humano Confirmado ──────────
+                        # Se o LLM deu HUMANO/ALTA + há keywords fortíssimas de diálogo real
+                        # + duração longa + score na zona intermediária (< 0.60),
+                        # o veto físico NÃO deve sobrepor evidência semântica irrefutável.
+                        # Exemplo: "alô? posso falar? desculpe o incômodo" = humano inequívoco.
+                        llm_confianca = final_result.get("confianca", "").upper()
+                        duracao_audio = result.get("duracao", 0.0)
+                        dialogo_reativo = (
+                            has_strong_human_kw
+                            and llm_confianca == "ALTA"
+                            and duracao_audio >= 10.0
+                            and f_score < 0.60   # Score abaixo do veto absoluto
+                        )
+
+                        if f_score >= 0.35 and not dialogo_reativo:
                             print(f"   🛑 CORREÇÃO PÓS-IA: VETO FORENSE FORTE (Score {f_score:.2f} >= 0.35). Revertendo HUMANO → MÁQUINA.")
                             final_result["categoria"] = "ATENDIMENTO DE MÁQUINA"
-                            final_result["razao"] = f"VETO FORENSE: Score {f_score:.2f} > 0.35 — evidência física de síntese. LLM ignorado. " + final_result.get("razao", "")
+                            final_result["razao"] = (
+                                f"VETO FORENSE: Score {f_score:.2f} > 0.35 — evidência física de síntese. "
+                                f"[Parecer do LLM Descartado: {final_result.get('razao', '')}]"
+                            )
+                            final_result["confianca"] = "MÁQUINA/FÍSICO"
 
                         elif spec_score >= 0.30:
                             print(f"   🛑 CORREÇÃO PÓS-IA: VETO ESPECTRAL (Spec Score {spec_score:.2f} >= 0.30). Revertendo HUMANO → MÁQUINA.")
                             final_result["categoria"] = "ATENDIMENTO DE MÁQUINA"
-                            final_result["razao"] = f"VETO ESPECTRAL: Score espectral {spec_score:.2f} >= 0.30 indica voz sintética. LLM ignorado. " + final_result.get("razao", "")
+                            final_result["razao"] = (
+                                f"VETO ESPECTRAL: Score espectral {spec_score:.2f} >= 0.30 indica voz sintética. "
+                                f"[Parecer do LLM Descartado: {final_result.get('razao', '')}]"
+                            )
+                            final_result["confianca"] = "MÁQUINA/FÍSICO"
 
                         elif f_score >= 0.05 and num_sp <= 1 and not has_strong_human_kw:
                             # ─────────────────────────────────────────────────────────────────────
@@ -882,8 +1014,9 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                                 final_result["razao"] = (
                                     f"VETO FÍSICO: Score forense ({f_score:.2f}) + monólogo ({num_sp} falante(s)) + "
                                     f"espectro confirma síntese ({confirmacao}). Padrão URA/TTS. "
-                                    + final_result.get("razao", "")
+                                    f"[Parecer do LLM Descartado: {final_result.get('razao', '')}]"
                                 )
+                                final_result["confianca"] = "MÁQUINA/FÍSICO"
                             else:
                                 # Score positivo fraco + monólogo, mas física inconclusiva
                                 # Ainda aplica veto combinado (comportamental + semântico)
@@ -892,9 +1025,10 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
                                 final_result["razao"] = (
                                     f"VETO COMBINADO: Score positivo ({f_score:.2f}) + "
                                     f"monólogo ({num_sp} falante(s)) + "
-                                    f"texto genérico ({word_count} palavra(s)) — sem evidência física forte mas padrão comportamental de URA. "
-                                    + final_result.get("razao", "")
+                                    f"texto genérico ({word_count} palavra(s)) — padrão comportamental de URA. "
+                                    f"[Parecer do LLM Descartado: {final_result.get('razao', '')}]"
                                 )
+                                final_result["confianca"] = "MÁQUINA/FÍSICO"
 
 
                     # Se a IA disse "OUTRO" (ou seja, não entendeu nada), tentamos salvar com regras de sinal

@@ -1,4 +1,4 @@
-from fastapi import FastAPI, UploadFile, File, Form, Request, Security, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, Request, Security, HTTPException, BackgroundTasks
 from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
 from fastapi.middleware.cors import CORSMiddleware
@@ -240,38 +240,50 @@ async def audio_triage(file: UploadFile = File(...)):
 @app.get("/v1/audio/play/{filename}", tags=["Media"], summary="Stream de Áudio para o Player do Front-End")
 async def play_audio(filename: str):
     import os
+    import glob
     import subprocess
     import tempfile
     from fastapi.responses import StreamingResponse, FileResponse
     from fastapi import HTTPException
-    
-    # Lista de pastas de onde a API e o worker podem ter acesso ao áudio
-    pastas_busca = [
-        "/tmp/uploads",
-        "/app/data",
-        "/app/gravações_para_analise",
-        "/home/rafael/gravações_para_analise",
-        "/app/relatorios" 
-    ]
-    
+
+    # ── Busca rápida: sempre começa em /tmp/uploads (PVC compartilhado API+Worker) ──
+    uploads_dir = "/tmp/uploads"
     filepath = None
-    for base in pastas_busca:
-        if os.path.exists(base):
-            for root, dirs, files in os.walk(base):
-                # Busca exata primeiro
-                if filename in files:
-                    filepath = os.path.join(root, filename)
+
+    if os.path.isdir(uploads_dir):
+        # 1. Exato
+        exato = os.path.join(uploads_dir, filename)
+        if os.path.exists(exato):
+            filepath = exato
+        else:
+            # 2. Worker grava como UUID_{filename} — busca por sufixo
+            matches = glob.glob(os.path.join(uploads_dir, f"*_{filename}"))
+            if matches:
+                filepath = matches[0]
+            else:
+                # 3. Qualquer arquivo com o mesmo nome raiz
+                matches = glob.glob(os.path.join(uploads_dir, f"*{filename}*"))
+                if matches:
+                    filepath = matches[0]
+
+    # ── Fallback: demais pastas legacy (raramente usadas) ─────────────────────────
+    if not filepath:
+        for base in ["/app/data", "/app/relatorios"]:
+            if not os.path.isdir(base):
+                continue
+            for root, _, files in os.walk(base):
+                for f in files:
+                    if f == filename or f.endswith(f"_{filename}"):
+                        filepath = os.path.join(root, f)
+                        break
+                if filepath:
                     break
-                # Busca por sufixo: arquivos gravados pelo worker têm prefixo UUID_{nome_original}
-                matching = [f for f in files if f.endswith(f"_{filename}") or f == filename]
-                if matching:
-                    filepath = os.path.join(root, matching[0])
-                    break
-        if filepath:
-            break
-            
+            if filepath:
+                break
+
     if not filepath:
         raise HTTPException(status_code=404, detail=f"Arquivo de áudio '{filename}' não encontrado.")
+
 
     # Converte para PCM WAV (suportado por todos os browsers) via ffmpeg
     # Arquivos telefônicos geralmente são ADPCM, GSM ou G711 — não suportados nativamente pelo Chrome
@@ -613,8 +625,15 @@ def get_calls(limit: int = 50):
                 duracao = result.get("duracao") or result.get("duracao_segundos", 0)
                 # transcricao: worker salva como 'transcricao' ou 'transcricao_formatada'
                 transcricao = result.get("transcricao") or result.get("transcricao_formatada", "Sem transcrição.")
-                # confiança e timestamp
-                confidence = result.get("confianca", 0.0)
+                # confiança e timestamp — converte string ("ALTA"/"MEDIA"/"BAIXA") para float
+                _confianca_raw = result.get("confianca", "")
+                _confianca_map = {"ALTA": 1.0, "ALTA/FISICA": 1.0, "MAQUINA/FÍSICO": 1.0,
+                                  "MEDIA": 0.5, "MÉDIA": 0.5,
+                                  "BAIXA": 0.25}
+                if isinstance(_confianca_raw, (int, float)):
+                    confidence = float(_confianca_raw)
+                else:
+                    confidence = _confianca_map.get(str(_confianca_raw).strip().upper(), 0.0)
                 ts = result.get("timestamp_fim", "")
                 hora = ts.split("T")[1][:5] if ts and "T" in ts else ""
 
@@ -739,13 +758,25 @@ def rollback_rag():
     except Exception as e:
          return {"status": "error", "message": f"Erro inesperado durante a restauração: {str(e)}"}
 
+# Estado Global para acompanhamento do build no frontend
+rag_job_status = {
+    "is_building": False,
+    "last_message": "Aguardando",
+    "last_return_code": None
+}
+
+@app.get("/v1/admin/rag/job_status", tags=["Admin"], summary="Consultar status da reconstrução")
+def get_rag_job_status():
+    return rag_job_status
+
 @app.post("/v1/admin/rag/add", tags=["Admin"],
          summary="Adicionar Padrão RAG Dinamicamente",
          description="Cria a pasta correspondente e injeta automaticamente os arquivos WAV na base vetorial.")
 async def add_rag_pattern(
     nome_padrao: str = Form(..., description="Nome único para este Padrão de IA"),
     categoria: str = Form(..., description="Tipo de Pessoalidade"), 
-    files: list[UploadFile] = File(...)
+    files: list[UploadFile] = File(...),
+    background_tasks: BackgroundTasks = None
 ):
     import os
     import shutil
@@ -758,24 +789,44 @@ async def add_rag_pattern(
         dest_dir = f"{base_dir}/{safe_folder_name}"
         os.makedirs(dest_dir, exist_ok=True)
         
+        # Salva a categoria para que o RAG Builder possa absorver
+        import json
+        with open(os.path.join(dest_dir, "metadata.json"), "w") as f:
+            json.dump({"categoria": categoria}, f)
+        
         for upload_file in files:
             file_path = os.path.join(dest_dir, upload_file.filename)
             with open(file_path, "wb") as buffer:
                 shutil.copyfileobj(upload_file.file, buffer)
                 
-        # AGORA ACIONAMOS A RECONSTRUÇÃO INCREMENTAL IMEDIATAMENTE
-        cwd_path = "/app" if os.path.exists("/app") else "."
-        script_path = "/app/scripts/reconstruir_rag.py" if os.path.exists("/app/scripts/reconstruir_rag.py") else "scripts/reconstruir_rag.py"
-        
-        subprocess.run(
-            ["python3", script_path, "--modo", "auto", "--pasta", base_dir],
-            cwd=cwd_path,
-            capture_output=True, text=True, check=True
-        )
+        def run_rebuild():
+            global rag_job_status
+            rag_job_status["is_building"] = True
+            rag_job_status["last_message"] = "Iniciada a extração de métricas acústicas..."
+            
+            cwd_path = "/app" if os.path.exists("/app") else "."
+            script_path = "/app/scripts/reconstruir_rag.py" if os.path.exists("/app/scripts/reconstruir_rag.py") else "scripts/reconstruir_rag.py"
+            print(f"🔄 Iniciando reconstrução do RAG em background para a pasta: {safe_folder_name}")
+            result = subprocess.run(
+                ["python3", script_path, "--modo", "auto", "--pasta", base_dir, "--force_padrao", safe_folder_name],
+                cwd=cwd_path,
+                capture_output=True, text=True, check=False
+            )
+            
+            rag_job_status["is_building"] = False
+            rag_job_status["last_return_code"] = result.returncode
+            
+            if result.stdout:
+                print(result.stdout)
+            if result.stderr:
+                print(f"⚠️ Erros/Avisos na reconstrução RAG:\n{result.stderr}")
+            print(f"✅ Reconstrução RAG em background finalizada (código: {result.returncode})")
+            
+        # Adiciona à fila do FastAPI
+        if background_tasks:
+            background_tasks.add_task(run_rebuild)
                 
-        return {"status": "success", "message": f"{len(files)} áudios registrados e injetados na base ChromaDB '{safe_folder_name}' com sucesso!"}
-    except subprocess.CalledProcessError as e:
-        return {"status": "error", "message": f"Arquivos salvos, mas erro ao injetar na base: {e.stderr}"}
+        return {"status": "success", "message": f"{len(files)} áudios registrados. A injeção na base vetorial '{safe_folder_name}' está ocorrendo em 2º plano!"}
     except Exception as e:
          return {"status": "error", "message": f"Erro inesperado: {str(e)}"}
          
@@ -1067,38 +1118,62 @@ Para excluir também os arquivos físicos, use a **Higienização** em seguida.
 """)
 def delete_rag_pattern(nome_padrao: str):
     import sys
+    import shutil
     sys.path.append("/app/src")
     try:
         from rag_search import RagSearchEngine, _query_cache
 
         rag = RagSearchEngine()
 
-        if rag._use_fallback or rag.collection is None:
-            return {"status": "error", "message": "Operação disponível apenas no modo ChromaDB."}
+        vetores_removidos = 0
+        if not rag._use_fallback and rag.collection is not None:
+            # Busca todos os IDs de vetores que pertencem a este padrão no ChromaDB
+            results = rag.collection.get(
+                where={"padrao": nome_padrao},
+                include=["metadatas"],
+            )
+            ids_para_remover = results.get("ids", [])
+            if ids_para_remover:
+                rag.collection.delete(ids=ids_para_remover)
+                vetores_removidos = len(ids_para_remover)
+                # Invalida o cache de queries
+                _query_cache.clear()
 
-        # Busca todos os IDs de vetores que pertencem a este padrão
-        results = rag.collection.get(
-            where={"padrao": nome_padrao},
-            include=["metadatas"],
-        )
+        # ── EXCLUSÃO PERMANENTE: apaga a pasta física dos áudios ──────────────
+        # Sem isso, o rebuild ressuscita o padrão varrendo o disco
+        safe_folder_name = nome_padrao.replace(" ", "_")
+        base_dir = "/app/Audio de atendimento de padrão conhecido" if os.path.exists("/app") else "Audio de atendimento de padrão conhecido"
+        pasta_fisica = os.path.join(base_dir, safe_folder_name)
 
-        ids_para_remover = results.get("ids", [])
+        pasta_removida = False
+        if os.path.exists(pasta_fisica):
+            shutil.rmtree(pasta_fisica)
+            pasta_removida = True
 
-        if not ids_para_remover:
+        # ── Atualiza backup JSON removendo o padrão ────────────────────────────
+        import json
+        json_path = "/app/data/vector_store.json" if os.path.exists("/app") else "data/vector_store.json"
+        if os.path.exists(json_path):
+            try:
+                with open(json_path, "r", encoding="utf-8") as f:
+                    rag_data = json.load(f)
+                rag_data = [item for item in rag_data if item.get("padrao") != nome_padrao]
+                with open(json_path, "w", encoding="utf-8") as f:
+                    json.dump(rag_data, f, ensure_ascii=False, indent=2)
+            except Exception:
+                pass
+
+        if vetores_removidos == 0 and not pasta_removida:
             return {
                 "status": "error",
-                "message": f"Padrão '{nome_padrao}' não encontrado no ChromaDB. Verifique o nome exato na lista de Padrões Ativos.",
+                "message": f"Padrão '{nome_padrao}' não encontrado no ChromaDB nem no disco físico.",
             }
-
-        rag.collection.delete(ids=ids_para_remover)
-
-        # Invalida o cache de queries para que buscas seguintes não retornem o padrão removido
-        _query_cache.clear()
 
         return {
             "status": "success",
-            "message": f"Padrão '{nome_padrao}' removido com sucesso. {len(ids_para_remover)} vetores excluídos.",
-            "vetores_removidos": len(ids_para_remover),
+            "message": f"Padrão '{nome_padrao}' removido permanentemente. {vetores_removidos} vetores excluídos do ChromaDB e pasta física {'apagada' if pasta_removida else 'não encontrada'}.",
+            "vetores_removidos": vetores_removidos,
+            "pasta_fisica_removida": pasta_removida,
         }
 
     except Exception as e:

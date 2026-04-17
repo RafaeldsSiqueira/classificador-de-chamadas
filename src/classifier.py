@@ -456,9 +456,12 @@ class CallClassifier:
         if tone_end_frame is not None:
             s_start = tone_end_frame * hop + win_size
             s_end   = s_start + int(0.35 * sr)
-            if s_end <= len(y):
-                post_rms = np.sqrt(np.mean(y[s_start:s_end]**2))
+            if s_start < len(y):
+                s_end_actual = min(s_end, len(y))
+                post_rms = np.sqrt(np.mean(y[s_start:s_end_actual]**2))
                 silence_after = post_rms < (rms_global * 0.15)
+            else:
+                silence_after = True
 
         # ─── 5. Decisão ───────────────────────────────────────────────────────
         # VOICEMAIL/URA: tom longo OU tom curto seguido de silêncio
@@ -471,9 +474,13 @@ class CallClassifier:
             return True, peak_freq
 
         if tone_duration_s > 0.0:
-            # Beep curto seguido de fala → beep de gravação PABX → ignorar
-            print(f"   ℹ️  Beep PABX GRAVADOR ignorado: {peak_freq:.0f}Hz, {tone_duration_s:.3f}s (seguido de fala)")
-            return False, 0.0
+            if silence_after:
+                print(f"   🚨 Beep URA (muito curto) detectado: {peak_freq:.0f}Hz, {tone_duration_s:.3f}s+silêncio pós")
+                return True, peak_freq
+            else:
+                # Beep curto seguido de fala → beep de gravação PABX → ignorar
+                print(f"   ℹ️  Beep PABX GRAVADOR ignorado: {peak_freq:.0f}Hz, {tone_duration_s:.3f}s (seguido de fala)")
+                return False, 0.0
 
         return False, 0.0
 
@@ -685,7 +692,7 @@ class CallClassifier:
         # IMPORTANTE: Se RMS muito baixo, não é beep real de atendimento
         is_beep, freq = self.detect_beep(y, sr)
         # Se RMS muito baixo (< 0.02), mesmo que detecte beep, não confia
-        # Pode ser apenas ruído de linha, não beep de máquina
+        # Pode ser apenas ruído de linha, não beep de atendimento
         # MELHORIA v3.1: Threshold aumentado de 0.01 para 0.02 para reduzir alucinações
         if is_beep and rms_val < 0.02:
             is_beep = False  # Ignora beep fraco quando RMS muito baixo
@@ -704,12 +711,14 @@ class CallClassifier:
         # MELHORIA: Normaliza variações ortográficas ANTES de qualquer análise
         text_normalized = text.lower().strip()
 
-        # OTIMIZAÇÃO (v3.4): Verifica RAG antes para pular Diarização se for máquina óbvia
+        # OTIMIZAÇÃO (v3.4 / fix v3.5): Verifica RAG antes para pular Diarização se for máquina óbvia
+        # v3.5 FIX: rag_skip_diarization agora só é True quando rag_final_verdict é confirmado.
+        # Antes era ativado com qualquer match ≥ 0.60, fazendo o LLM trabalhar sem dados de diarização
+        # em casos ambíguos (score 0.60-0.81). Com a correção, casos ambíguos rodam diarização completa.
         rag_skip_diarization = False
+        rag_final_verdict = None   # Sinal para encerrar pipeline inteiro
         if len(text) > 10:
             try:
-                # Normaliza e verifica RAG com threshold OTIMIZADO (0.60)
-                # Lógica Turbo: Se parece 60% com máquina conhecida, não perde tempo diarizando
                 norm_rag = self.normalize_text_for_rag(text_normalized)
                 match_early, score_early = None, 0.0
                 try:
@@ -719,12 +728,99 @@ class CallClassifier:
                     logging.error(f"Erro na busca RAG (Early Check): {e}")
                 
                 if match_early:
-                    print(f"   ⚡ RAG Confiança Turbo ({score_early:.2f} - {match_early['padrao']}) - Pulando Diarização")
-                    rag_skip_diarization = True
+                    padrao_nome = match_early.get('padrao', '')
+                    cat_rag = match_early.get('classificacao', '').upper()
+                    print(f"   ⚡ RAG Confiança Turbo ({score_early:.2f} - {padrao_nome}) - Pulando Diarização")
+                    print(f"   🎯 RAG HIT: {padrao_nome} (Score: {score_early:.3f})")
+                    
+                    # ─── VEREDITO FINAL RAG (v3.5) ────────────────────────────────────────
+                    # Score alto (≥0.82) + categoria de máquina + validação de contexto.
+                    # Threshold elevado de 0.72→0.82 para reduzir falsos positivos:
+                    # ligações humanas têm vocabulário similar a voicemail (alô, recado, etc).
+                    CATEGORIAS_MAQUINA = {"ATENDIMENTO DE MÁQUINA", "CAIXA POSTAL", "VOICEMAIL",
+                                          "ANÚNCIO DE OPERADORA", "ATENDIMENTO ELETRONICO",
+                                          "ATENDIMENTO ELETRÔNICO"}
+
+                    # ── GUARDA 1: Indicadores de diálogo humano real ──────────────────────
+                    # Se a transcrição contém sinais claros de conversa humana,
+                    # bloqueia o early exit (mesmo com score alto) e envia para LLM.
+                    HUMAN_DIALOG_INDICATORS = [
+                        'se encontra', 'você pode', 'pode passar', 'pode chamar',
+                        'não é não', 'não vou', 'não moro', 'não sou', 'não está',
+                        'posso falar', 'quem fala', 'da parte de', 'ele está',
+                        'ela está', 'tá ocupado', 'tá em reunião', 'não sou eu',
+                        'eu não moro', 'não é aqui', 'número errado', 'engano',
+                        'vou tentar', 'vou passar', 'pode deixar recado',
+                    ]
+                    has_human_dialog = any(ind in text_normalized for ind in HUMAN_DIALOG_INDICATORS)
+                    if has_human_dialog and score_early < 0.92:
+                        print(f"   🚫 EARLY EXIT BLOQUEADO (v3.5): diálogo humano detectado → encaminhando para LLM")
+                    else:
+                        # ── GUARDA 2: Threshold ≥ 0.82 + categoria de máquina ─────────────
+                        if score_early >= 0.82 and cat_rag in CATEGORIAS_MAQUINA:
+                            pattern_text_lower = match_early.get('texto', '').lower()
+
+                            # ── GUARDA 3: Validação de keywords para padrão VoiceEmail ────
+                            # Se o padrão é voicemail, exige keywords na transcrição atual.
+                            # Evita que ligações humanas (com "alô, recado, mensagem")
+                            # sejam capturadas pelo embedding de voicemail.
+                            is_voicemail_pattern = any(kw in padrao_nome.lower() for kw in
+                                ['voicemail', 'voice', 'email', 'caixa', 'postal', 'recado']) \
+                                or any(kw in pattern_text_lower for kw in [
+                                    'encaminhada', 'caixa postal', 'correio de voz',
+                                    'após o sinal', 'após o bip', 'grave seu',
+                                    'deixe seu recado', 'deixe sua mensagem',
+                                ])
+
+                            if is_voicemail_pattern:
+                                # Exige que a transcrição atual tenha keywords de voicemail
+                                VOICEMAIL_KW = [
+                                    'encaminhada', 'caixa postal', 'correio de voz',
+                                    'após o sinal', 'após o bip', 'grave seu',
+                                    'deixe seu recado', 'deixe sua mensagem',
+                                    'voicemail', 'voice mail', 'não está disponível',
+                                ]
+                                has_voicemail_kw = any(kw in text_normalized for kw in VOICEMAIL_KW)
+                                if has_voicemail_kw:
+                                    print(f"   🏆 VEREDITO FINAL RAG: {cat_rag} (Score: {score_early:.3f} ≥ 0.82 + keywords confirmadas) → Encerrando pipeline!")
+                                    rag_final_verdict = cat_rag
+                                    rag_skip_diarization = True
+                                else:
+                                    print(f"   🚫 EARLY EXIT BLOQUEADO (v3.5): {padrao_nome} ({score_early:.3f}) — sem keywords de voicemail na transcrição → LLM")
+                            else:
+                                # Outros padrões de máquina (URA, operadora) — confiar no score
+                                print(f"   🏆 VEREDITO FINAL RAG: {cat_rag} (Score: {score_early:.3f} ≥ 0.82) → Encerrando pipeline!")
+                                rag_final_verdict = cat_rag
+                                rag_skip_diarization = True  # ← diarização pulada: máquina confirmada
+
+                        elif score_early >= 0.82 and not cat_rag:
+                            # Padrão sem categoria mas com score muito alto → assume máquina
+                            print(f"   🏆 VEREDITO FINAL RAG: ATENDIMENTO DE MÁQUINA (sem categoria, Score: {score_early:.3f})")
+                            rag_final_verdict = "ATENDIMENTO DE MÁQUINA"
+                            rag_skip_diarization = True  # ← diarização pulada: máquina confirmada
+                        else:
+                            # Score 0.60-0.81: match existe mas insuficiente para early exit
+                            # → diarização roda para dar contexto ao secondary RAG + LLM
+                            print(f"   ⚡ RAG Near-Hit: {padrao_nome} ({score_early:.3f}) — score insuficiente para early exit → diarização + LLM")
+                    # ──────────────────────────────────────────────────────────────────────
             except Exception as e:
-                # Se falhar o early check, segue vida normal
                 print(f"Erro no RAG early check: {e}")
                 pass
+
+        # ─── RETORNO ANTECIPADO: RAG com veredito definitivo ──────────────────────
+        if rag_final_verdict:
+            result["categoria"] = rag_final_verdict
+            result["classificacao"] = rag_final_verdict
+            result["rag_final_verdict"] = rag_final_verdict  # Flag lido pelo classifier_llm.py
+            result["confianca"] = "ALTA"
+            result["metodo"] = f"RAG Acústico ({match_early.get('padrao', '')}: {score_early:.2f})"
+            result["padrao_rag"] = match_early.get('padrao', '')
+            result["num_speakers"] = 0
+            result["trocas_turno"] = 0
+            result["score_sintetico"] = score_early
+            result["detalhes"] = f"Padrão acústico '{match_early.get('padrao', '')}' reconhecido com similaridade {score_early:.1%}. Classificação direta por RAG sem necessidade de análise adicional."
+            return result
+        # ──────────────────────────────────────────────────────────────────────────
 
         # 4. Diarização (Identificação de Falantes) - v3.3
         # Executa se tiver transcrição original (áudio audível) e duração > 3s
@@ -844,15 +940,19 @@ class CallClassifier:
             conexao_estabelecida = duration >= 3.0 and (is_beep or rms_val > 0.002)
             
             if conexao_estabelecida:
-                # CLIENTE MUDO: Alguém atendeu mas não fala
-                result["classificacao"] = "CLIENTE MUDO"
-                result["metodo"] = "Regra"
-                result["origem_conhecida"] = False
-                result["candidato_rag"] = True
-                
                 if is_beep:
-                    result["detalhes"] = f"Atendimento após beep sem fala - RMS: {rms_val:.5f} - Dur: {duration:.1f}s"
+                    # BEEP + SILÊNCIO = ATENDIMENTO DE MÁQUINA (Caixa Postal / URA gravadora)
+                    result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
+                    result["metodo"] = "Regra"
+                    result["origem_conhecida"] = False
+                    result["candidato_rag"] = True
+                    result["detalhes"] = f"Atendimento após beep sem fala (Caixa Postal detectada) - RMS: {rms_val:.5f} - Dur: {duration:.1f}s"
                 else:
+                    # CLIENTE MUDO: Alguém atendeu mas não fala
+                    result["classificacao"] = "CLIENTE MUDO"
+                    result["metodo"] = "Regra"
+                    result["origem_conhecida"] = False
+                    result["candidato_rag"] = True
                     result["detalhes"] = f"Conexão ativa sem fala - RMS: {rms_val:.5f} - Dur: {duration:.1f}s"
                 
                 # Refinamento por duração
@@ -933,78 +1033,123 @@ class CallClassifier:
 
         # 4.1 Verificar Padrões Conhecidos (Prioridade MÁXIMA)
         
-        # BUSCA SEMÂNTICA (RAG - COM VALIDAÇÃO CRUZADA)
-        # Threshold: 0.62 (62%) - equilibra precisão e recall
-        # NOVO: Validação cruzada de keywords para evitar falsos positivos
+        # BUSCA SEMÂNTICA (RAG - COM VALIDAÇÃO MULTI-FATOR v4.2)
+        # Threshold: 0.62 (62%) — equilibra precisão e recall
+        # Multi-Fator: Conf, Beep, Blacklist Operadora, Auto-Correção URA, Perfil Curto
         if len(text) > 5:
-            # Normaliza texto antes da busca para melhorar matches
             normalized_for_rag = self.normalize_text_for_rag(text_normalized)
-            
+
             rag_match, rag_score = None, 0.0
             try:
                 rag_match, rag_score = self.rag.search(normalized_for_rag, threshold=0.50)
             except Exception as e:
                 import logging
                 logging.error(f"Erro na busca RAG: {e}")
-            # Threshold principal: 0.62 (62%)
+
             if rag_match and rag_score >= 0.62:
-                 pattern_name = rag_match['padrao']
-                 pattern_text = rag_match.get('texto', '').lower()
-                 
-                 # VALIDAÇÃO CRUZADA: Verifica keywords obrigatórias
-                 # Se score < 0.75, precisa ter keywords relacionadas
-                 validation_passed = True
-                 if rag_score < 0.75:
-                     # Identifica tipo de padrão baseado no texto do padrão
-                     is_voicemail_pattern = any(kw in pattern_text for kw in [
-                         'encaminhada', 'voicemail', 'voice mail', 'correio', 'recado', 'mensagem'
-                     ])
-                     is_operator_pattern = any(kw in pattern_text for kw in [
-                         'operadora', 'inexistente', 'fora de área', 'tente mais tarde', 'número'
-                     ])
-                     is_ura_pattern = any(kw in pattern_text for kw in [
-                         'pressione', 'digite', 'opção', 'menu', 'atendimento'
-                     ])
-                     
-                     # Valida se transcrição tem keywords relacionadas
-                     transcription_lower = text_normalized.lower()
-                     if is_voicemail_pattern:
-                         has_keywords = any(kw in transcription_lower for kw in [
-                             'encaminhada', 'voicemail', 'voice mail', 'correio', 'voz', 'recado'
-                         ])
-                         if not has_keywords:
-                             print(f"   ⚠️  RAG REJEITADO: {pattern_name} (Score: {rag_score:.3f}) - Sem keywords de voicemail")
-                             validation_passed = False
-                     
-                     elif is_operator_pattern:
-                         has_keywords = any(kw in transcription_lower for kw in [
-                             'operadora', 'inexistente', 'fora', 'área', 'tente', 'tarde', 'número'
-                         ])
-                         if not has_keywords:
-                             print(f"   ⚠️  RAG REJEITADO: {pattern_name} (Score: {rag_score:.3f}) - Sem keywords de operadora")
-                             validation_passed = False
-                 
-                 # Se passou na validação, usa o RAG
-                 if validation_passed:
-                     print(f"   🎯 RAG HIT: {pattern_name} (Score: {rag_score:.3f})")
-                     
-                     # Extrai classificação específica do padrão RAG
-                     classificacao_especifica, conf_tipo = self.extract_classification_from_rag_match(rag_match, text_normalized)
-                     
-                     # Define resultado com classificação específica e metadados
-                     result["classificacao"] = "PADRÃO CONHECIDO"
-                     result["subcategoria"] = classificacao_especifica.upper()  # Tipo específico
-                     result["padrao_rag"] = pattern_name  # ID do padrão
-                     result["metodo"] = f"RAG ({pattern_name})"
-                     result["origem_conhecida"] = True
-                     result["candidato_rag"] = False
-                     result["detalhes"] = f"RAG SEMANTIC MATCH: {pattern_name} (Score: {rag_score:.2f} - Conf: {conf_tipo:.2f}) - Tipo: {classificacao_especifica}"
-                     return self.normalize_result(result)
-            
-            # NOVO: Logar "Near-Miss" se score relevante (> 0.45) mas abaixo do threshold
+                pattern_name = rag_match['padrao']
+                pattern_text = rag_match.get('texto', '').lower()
+                transcription_lower = text_normalized.lower()
+
+                # Extrai classificação e confiança do padrão
+                classificacao_especifica, conf_tipo = self.extract_classification_from_rag_match(rag_match, text_normalized)
+                is_humano_pattern = 'humano' in classificacao_especifica.lower() or 'humano' in pattern_name.lower()
+
+                # ── FATOR F3: Blacklist de Frases de Anúncio de Operadora ────────────────
+                # Frases que só máquinas/operadoras pronunciam — veto ABSOLUTO sobre HUMANO
+                FRASES_MAQUINA = [
+                    'não foi possível completar', 'nao foi possivel completar',
+                    'disser seu nome', 'fora de área', 'fora de area',
+                    'tente mais tarde', 'número não existe', 'numero nao existe',
+                    'assinante desligado', 'assinante fora', 'número inválido',
+                    'verifique o número', 'celular desligado', 'temporariamente',
+                    'aguarde enquanto', 'o número que você', 'o numero que voce',
+                ]
+                has_machine_phrase = any(f in transcription_lower for f in FRASES_MAQUINA)
+                if has_machine_phrase and is_humano_pattern:
+                    frase_detectada = next(f for f in FRASES_MAQUINA if f in transcription_lower)
+                    print(f"   🚫 VETO F3 (Frase de Operadora): '{frase_detectada}' anula RAG HUMANO ({pattern_name})")
+                    result["detalhes"] += f" [VETO: Frase de operadora detectada — RAG HUMANO rejeitado]"
+                    result["force_llm"] = True
+                    # Não retorna: deixa o LLM decidir
+
+                else:
+                    # ── FATOR F4: Auto-Correção URA tem prioridade sobre HUMANO ──────────────
+                    ura_ja_detectada = '[auto-correction: ura' in result.get('detalhes', '').lower()
+                    if ura_ja_detectada and is_humano_pattern:
+                        print(f"   🚫 VETO F4 (Auto-Correção URA): Padrão '{pattern_name}' ignorado — transcrição já identificada como URA")
+                        result["detalhes"] += f" [VETO: URA detectada — RAG HUMANO ignorado]"
+                        result["force_llm"] = True
+                        # Não retorna: deixa o LLM decidir
+
+                    else:
+                        # ── FATOR F2: Beep de Voicemail veta HUMANO ──────────────────────────────
+                        beep_voicemail_ativo = 'beep voicemail detectado' in result.get('detalhes', '').lower() or \
+                                               result.get('is_beep', False)
+                        if beep_voicemail_ativo and is_humano_pattern:
+                            print(f"   🚫 VETO F2 (Beep Voicemail + RAG HUMANO): Contradição física — escalando para LLM")
+                            result["detalhes"] += f" [VETO: Beep Voicemail contradiz RAG HUMANO]"
+                            result["force_llm"] = True
+                            # Não retorna: deixa o LLM decidir
+
+                        else:
+                            # ── FATOR F1+F6: Confiança RAG obrigatória ≥ 0.50 para veredito final ──
+                            if is_humano_pattern and conf_tipo < 0.50:
+                                print(f"   🟡 VETO F1 (Conf RAG baixa={conf_tipo:.2f} < 0.50): Escalando '{pattern_name}' para LLM")
+                                result["detalhes"] += f" [RAG SEMANTIC MATCH: {pattern_name} (Score: {rag_score:.2f} - Conf: {conf_tipo:.2f}) - Conf insuficiente → LLM decidirá]"
+                                result["force_llm"] = True
+                                # Não retorna: deixa o LLM decidir
+
+                            else:
+                                # ── FATOR F5: Áudio curto + monólogo = perfil suspeito de máquina ──────
+                                perfil_ura_curto = duration < 5.0 and is_humano_pattern and rag_score < 0.82
+                                if perfil_ura_curto:
+                                    print(f"   🟡 VETO F5 (Curto+Monólogo): {duration:.1f}s + padrão HUMANO score {rag_score:.2f} — LLM confirmará")
+                                    result["detalhes"] += f" [RAG SEMANTIC MATCH: {pattern_name} (Score: {rag_score:.2f} - Conf: {conf_tipo:.2f}) - Áudio curto suspeito → LLM decidirá]"
+                                    result["force_llm"] = True
+                                    # Não retorna: deixa o LLM decidir
+
+                                else:
+                                    # ─── TODOS OS FATORES PASSARAM: Aceita veredito do RAG ──────────────
+                                    print(f"   ✅ RAG HIT CONFIRMADO (Multi-Fator): {pattern_name} (Score: {rag_score:.3f} | Conf: {conf_tipo:.2f})")
+
+                                    validation_passed = True
+                                    if rag_score < 0.75:
+                                        is_voicemail_pattern = any(kw in pattern_text for kw in [
+                                            'encaminhada', 'voicemail', 'voice mail', 'correio', 'recado', 'mensagem'
+                                        ])
+                                        is_operator_pattern = any(kw in pattern_text for kw in [
+                                            'operadora', 'inexistente', 'fora de área', 'tente mais tarde', 'número'
+                                        ])
+                                        if is_voicemail_pattern:
+                                            has_kw = any(kw in transcription_lower for kw in [
+                                                'encaminhada', 'voicemail', 'voice mail', 'correio', 'voz', 'recado'
+                                            ])
+                                            if not has_kw:
+                                                print(f"   ⚠️  RAG REJEITADO: {pattern_name} ({rag_score:.3f}) - Sem keywords de voicemail")
+                                                validation_passed = False
+                                        elif is_operator_pattern:
+                                            has_kw = any(kw in transcription_lower for kw in [
+                                                'operadora', 'inexistente', 'fora', 'área', 'tente', 'tarde', 'número'
+                                            ])
+                                            if not has_kw:
+                                                print(f"   ⚠️  RAG REJEITADO: {pattern_name} ({rag_score:.3f}) - Sem keywords de operadora")
+                                                validation_passed = False
+
+                                    if validation_passed:
+                                        result["classificacao"] = "PADRÃO CONHECIDO"
+                                        result["subcategoria"] = classificacao_especifica.upper()
+                                        result["padrao_rag"] = pattern_name
+                                        result["metodo"] = f"RAG ({pattern_name})"
+                                        result["origem_conhecida"] = True
+                                        result["candidato_rag"] = False
+                                        result["detalhes"] = f"RAG SEMANTIC MATCH: {pattern_name} (Score: {rag_score:.2f} - Conf: {conf_tipo:.2f}) - Tipo: {classificacao_especifica}"
+                                        return self.normalize_result(result)
+
+            # Near-Miss: score relevante mas abaixo do threshold — escala para LLM
             elif rag_match and rag_score > 0.45:
                 pattern_name = rag_match['padrao']
-                print(f"   ⚠️  RAG Near-Miss: Score {rag_score:.3f} (abaixo de threshold 0.62) - ESCALANDO PARA LLM")
+                print(f"   ⚠️  RAG Near-Miss: Score {rag_score:.3f} (abaixo de 0.62) - ESCALANDO PARA LLM")
                 result["detalhes"] += f" [RAG Near-Miss: {pattern_name} ({rag_score:.3f})]"
 
 
@@ -1278,8 +1423,18 @@ class CallClassifier:
                     result["origem_conhecida"] = False
                     result["candidato_rag"] = True
                 return result
-            # Beep sem transcrição → ambíguo, delegar ao LLM
+            
+            # 🛡️ PROTEÇÃO: Se a heurística forte já detectou uma URA (Auto-Correction), não sobrescreva.
+            if "[Auto-Correction:" in result.get("detalhes", "") and result.get("classificacao", "") == "ATENDIMENTO DE MÁQUINA":
+                # Preserva a nossa detecção definitiva sem empurrar para o LLM.
+                return result
+
+            # Beep sem transcrição → Se já determinamos que é máquina (Beep + Silêncio Longo), preservamos!
             if transc_vazia:
+                if result.get("classificacao") == "ATENDIMENTO DE MÁQUINA" and not result.get("force_llm"):
+                    # Preserva a nossa detecção definitiva
+                    return result
+                    
                 result["classificacao"] = "DESCONHECIDO"
                 if not is_from_rag:
                     result["metodo"] = "Heurística (Beep Ambíguo p/ LLM)"

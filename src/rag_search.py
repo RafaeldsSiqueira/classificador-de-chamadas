@@ -339,13 +339,65 @@ class RagSearchEngine:
                 include=["documents", "metadatas", "distances"],
             )
         except Exception as e:
-            # Em caso de erro (ex: coleção deletada), tenta recarregar ou retorna nulo pacificamente
-            try:
-                self._load_kb()
-            except:
-                pass
+            err_str = str(e).lower()
+            # Erro típico após rebuild: coleção foi recriada com novo UUID
+            if "does not exist" in err_str or "collection" in err_str:
+                logger.warning(f"RAG: Coleção inválida ({e}). Reconectando ao ChromaDB...")
+                try:
+                    import chromadb
+                    self.chroma_client = chromadb.PersistentClient(path=CHROMA_DB_PATH)
+                    self.collection = self.chroma_client.get_or_create_collection(
+                        name=COLLECTION_NAME,
+                        metadata={"hnsw:space": "cosine"},
+                    )
+                    _query_cache.clear()
+                    logger.info(f"RAG: Reconectado com sucesso ({self.collection.count()} entradas).")
+                    # Retenta a busca com a nova conexão
+                    if self.collection.count() > 0:
+                        enriched_retry = self.chunker.build_rich_representation(text)
+                        qvec_retry = self.get_embedding(enriched_retry)
+                        if qvec_retry:
+                            n_retry = min(n_results, self.collection.count())
+                            return self._parse_chroma_results(
+                                self.collection.query(
+                                    query_embeddings=[qvec_retry],
+                                    n_results=n_retry,
+                                    include=["documents", "metadatas", "distances"],
+                                ),
+                                threshold
+                            )
+                except Exception as reconnect_err:
+                    logger.error(f"RAG: Falha ao reconectar ({reconnect_err}). Caindo para JSON.")
+                    self._load_kb()
             return None, 0.0
 
+        if not results["ids"] or not results["ids"][0]:
+            return None, 0.0
+
+        best_match = None
+        best_score = -1.0
+
+        for i in range(len(results["ids"][0])):
+            distance = results["distances"][0][i]
+            score = float(1.0 - distance / 2.0)
+
+            if score > best_score:
+                best_score = score
+                if score >= threshold:
+                    meta = results["metadatas"][0][i] or {}
+                    doc = results["documents"][0][i]
+                    best_match = {
+                        "padrao": meta.get("padrao", ""),
+                        "texto": doc,
+                        "classificacao": meta.get("classificacao", ""),
+                        "origem": meta.get("origem", ""),
+                        "score": score,
+                    }
+
+        return best_match, best_score
+
+    def _parse_chroma_results(self, results, threshold: float) -> Tuple[Optional[Dict], float]:
+        """Extrai o melhor match de um resultado bruto do ChromaDB."""
         if not results["ids"] or not results["ids"][0]:
             return None, 0.0
 
@@ -405,10 +457,22 @@ class RagSearchEngine:
         _query_cache.clear()
         logger.info("RAG: Caches limpos.")
 
-    def chunk_and_index(self, text: str, padrao: str, classificacao: str, origem: str = "") -> List[str]:
+    def chunk_and_index(
+        self,
+        text: str,
+        padrao: str,
+        classificacao: str,
+        origem: str = "",
+        classificacao_esperada: str = "",
+    ) -> List[str]:
         """
         Chunking semântico + indexação no ChromaDB.
         Retorna lista de IDs indexados.
+
+        :param classificacao_esperada: Ground truth / rótulo supervisionado do exemplo.
+            Use para exemplos confirmados manualmente (ex: 'HUMANO CONFIRMADO',
+            'ATENDIMENTO DE MÁQUINA CONFIRMADO'). Permite ao sistema saber se um
+            match RAG é um padrão positivo ou um contraexemplo negativo.
         """
         if self._use_fallback or self.collection is None:
             logger.warning("RAG: Chunk+Index disponível apenas com ChromaDB.")
@@ -416,7 +480,8 @@ class RagSearchEngine:
 
         chunks = self.chunker.chunk(
             text,
-            metadata={"padrao": padrao, "classificacao": classificacao, "origem": origem}
+            metadata={"padrao": padrao, "classificacao": classificacao,
+                      "origem": origem, "classificacao_esperada": classificacao_esperada}
         )
 
         ids = []
@@ -442,6 +507,7 @@ class RagSearchEngine:
             metas.append({
                 "padrao": padrao,
                 "classificacao": classificacao,
+                "classificacao_esperada": classificacao_esperada,
                 "origem": origem,
                 "chunk_index": chunk.get("chunk_index", 0),
                 "total_chunks": chunk.get("total_chunks", 1),
@@ -452,7 +518,10 @@ class RagSearchEngine:
             try:
                 self.collection.upsert(ids=ids, documents=docs, metadatas=metas, embeddings=embeddings)
                 _query_cache.clear()
-                logger.info(f"RAG: {len(ids)} chunks indexados para padrão '{padrao}'.")
+                logger.info(
+                    f"RAG: {len(ids)} chunks indexados para padrão '{padrao}'"
+                    + (f" [esperado: {classificacao_esperada}]" if classificacao_esperada else "")
+                )
             except Exception as e:
                 logger.error(f"RAG: Erro ao indexar chunks: {e}")
 
