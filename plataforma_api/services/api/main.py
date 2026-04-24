@@ -87,7 +87,7 @@ app.openapi = custom_openapi
 # MIDDLEWARE DE AUTENTICAÇÃO (API KEY)
 # ==============================================================================
 
-ROTAS_PUBLICAS = ["/", "/docs", "/redoc", "/openapi.json"]
+ROTAS_PUBLICAS = ["/", "/docs", "/redoc", "/openapi.json", "/v1/importer/session"]
 
 @app.middleware("http")
 async def api_key_middleware(request: Request, call_next):
@@ -1194,3 +1194,206 @@ def clear_rag_cache():
         return {"status": "success", "message": "Cache LRU limpo. Próximas buscas irão diretamente ao ChromaDB."}
     except Exception as e:
         return {"status": "error", "message": str(e)}
+
+
+# ==============================================================================
+# MÓDULO IMPORTADOR — Integração com Plataforma de Monitoramento
+# ==============================================================================
+
+class GravacaoItem(BaseModel):
+    id: str
+    uniqueid: str
+
+class ImportSessionPayload(BaseModel):
+    base_url: str        # Ex: "https://172.28.19.202" — extraído automaticamente da URL do Chrome
+    cookies: dict        # Cookies da sessão autenticada do analista
+    gravacoes: list[GravacaoItem]
+
+IMPORTER_REDIS_KEY = "importer:sessao_ativa"
+IMPORTER_TTL_SECONDS = 1800  # 30 minutos
+
+def _get_redis():
+    """Retorna conexão Redis reutilizando as variáveis de ambiente padrão."""
+    import redis
+    host = os.getenv("REDIS_HOST", "redis")
+    port = int(os.getenv("REDIS_PORT", 6379))
+    return redis.Redis(host=host, port=port, db=0, decode_responses=True)
+
+
+@app.post("/v1/importer/session", tags=["Importador"],
+          summary="Receber sessão extraída pelo extrator_helper.py",
+          description="""
+Recebe os cookies da sessão autenticada do analista, a URL base da plataforma e a lista
+de gravações detectadas na tabela. Armazena no Redis por 30 minutos.
+
+Chamado pelo script `scripts/extrator_helper.py` que roda na máquina do analista.
+""")
+def importer_receive_session(payload: ImportSessionPayload):
+    import json
+    try:
+        r = _get_redis()
+        sessao = {
+            "base_url":  payload.base_url,
+            "cookies":   payload.cookies,
+            "gravacoes": [g.dict() for g in payload.gravacoes],
+            "total":     len(payload.gravacoes),
+            "recebido_em": datetime.now().isoformat(),
+            "status_jobs": {}   # uniqueid → job_id (preenchido ao iniciar downloads)
+        }
+        r.setex(IMPORTER_REDIS_KEY, IMPORTER_TTL_SECONDS, json.dumps(sessao))
+        return {
+            "status": "success",
+            "message": f"{len(payload.gravacoes)} gravações recebidas e prontas para importar. Acesse a aba '📥 Importar da Plataforma' no CCT.",
+            "total": len(payload.gravacoes),
+            "expira_em_minutos": IMPORTER_TTL_SECONDS // 60
+        }
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"status": "error", "message": str(e)})
+
+
+@app.get("/v1/importer/status", tags=["Importador"],
+         summary="Consultar gravações pendentes de importação",
+         description="Retorna a sessão de importação ativa (se houver) com a lista de gravações e status dos jobs.")
+def importer_get_status():
+    import json
+    try:
+        r = _get_redis()
+        raw = r.get(IMPORTER_REDIS_KEY)
+        if not raw:
+            return {"status": "empty", "message": "Nenhuma sessão de importação ativa. Rode o extrator_helper.py primeiro.", "total": 0}
+        sessao = json.loads(raw)
+        ttl = r.ttl(IMPORTER_REDIS_KEY)
+        return {
+            "status": "ready",
+            "total": sessao.get("total", 0),
+            "base_url": sessao.get("base_url", ""),
+            "recebido_em": sessao.get("recebido_em", ""),
+            "expira_em_segundos": ttl,
+            "gravacoes": sessao.get("gravacoes", []),
+            "status_jobs": sessao.get("status_jobs", {})
+        }
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"status": "error", "message": str(e)})
+
+
+@app.post("/v1/importer/start", tags=["Importador"],
+          summary="Iniciar download e classificação das gravações importadas",
+          description="""
+Lê a sessão ativa no Redis, baixa cada gravação usando os cookies do analista
+e enfileira cada arquivo para classificação (mesmo fluxo do upload manual).
+
+**Processo:**
+1. Baixa o .wav via requests com os cookies da sessão
+2. Salva em /tmp/uploads/
+3. Enfileira no Redis (filas:processamento) para o Worker classificar
+
+Retorna imediatamente com a lista de job_ids criados.
+""")
+def importer_start_download(background_tasks: BackgroundTasks, batch_name: str = "Importacao_Plataforma"):
+    import json
+    try:
+        r = _get_redis()
+        raw = r.get(IMPORTER_REDIS_KEY)
+        if not raw:
+            return JSONResponse(
+                status_code=404,
+                content={"status": "error", "message": "Nenhuma sessão ativa. Rode o extrator_helper.py primeiro."}
+            )
+        sessao = json.loads(raw)
+        gravacoes = sessao.get("gravacoes", [])
+        base_url  = sessao.get("base_url", "")
+        cookies   = sessao.get("cookies", {})
+
+        if not gravacoes:
+            return {"status": "error", "message": "Sessão não contém gravações."}
+
+        # Agenda o download em background para não bloquear a resposta HTTP
+        background_tasks.add_task(
+            _executar_downloads_em_background,
+            gravacoes=gravacoes,
+            base_url=base_url,
+            cookies=cookies,
+            batch_name=batch_name,
+            redis_key=IMPORTER_REDIS_KEY
+        )
+
+        return {
+            "status": "started",
+            "message": f"Download de {len(gravacoes)} gravação(ões) iniciado em background. Acompanhe na aba de Auditoria.",
+            "total": len(gravacoes),
+            "batch_name": batch_name
+        }
+
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"status": "error", "message": str(e)})
+
+
+def _executar_downloads_em_background(
+    gravacoes: list,
+    base_url: str,
+    cookies: dict,
+    batch_name: str,
+    redis_key: str
+):
+    """
+    Função executada em background pelo FastAPI.
+    Faz o download de cada gravação e enfileira no Redis para o Worker classificar.
+    Não usa Playwright — só requests com os cookies da sessão copiados pelo analista.
+    """
+    import json
+    import shutil
+    import requests as req
+    req.packages.urllib3.disable_warnings()
+
+    r = _get_redis()
+    QUEUE_NAME = os.getenv("QUEUE_NAME", "filas:processamento")
+    temp_dir   = "/tmp/uploads"
+    os.makedirs(temp_dir, exist_ok=True)
+
+    status_jobs = {}
+
+    for grav in gravacoes:
+        id_audio = grav.get("id", "")
+        uniqueid = grav.get("uniqueid", "")
+
+        download_url = f"{base_url}/application/audio_download?id={id_audio}&uniqueid={uniqueid}"
+        filename     = f"{uniqueid}.wav"
+        job_id       = str(uuid.uuid4())
+        filepath     = os.path.join(temp_dir, f"{job_id}_{filename}")
+
+        try:
+            resp = req.get(download_url, cookies=cookies, verify=False, timeout=30, stream=True)
+
+            if resp.status_code == 200:
+                with open(filepath, "wb") as f:
+                    shutil.copyfileobj(resp.raw, f)
+
+                # Enfileira para o Worker (mesmo payload do upload manual)
+                job_payload = {
+                    "job_id":            job_id,
+                    "file_path":         filepath,
+                    "original_filename": filename,
+                    "batch_name":        batch_name,
+                    "created_at":        datetime.now().isoformat(),
+                    "source":            "importador_plataforma",
+                    "uniqueid":          uniqueid
+                }
+                r.rpush(QUEUE_NAME, json.dumps(job_payload))
+                status_jobs[uniqueid] = {"job_id": job_id, "status": "queued"}
+            else:
+                status_jobs[uniqueid] = {"job_id": None, "status": f"erro_http_{resp.status_code}"}
+
+        except Exception as e:
+            status_jobs[uniqueid] = {"job_id": None, "status": f"erro: {str(e)[:80]}"}
+
+    # Atualiza a sessão no Redis com o mapa de status dos jobs
+    try:
+        raw = r.get(redis_key)
+        if raw:
+            sessao = json.loads(raw)
+            sessao["status_jobs"] = status_jobs
+            ttl = r.ttl(redis_key)
+            r.setex(redis_key, max(ttl, 300), json.dumps(sessao))
+    except Exception:
+        pass
+

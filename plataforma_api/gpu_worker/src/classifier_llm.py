@@ -413,6 +413,20 @@ Responda APENAS em JSON válido estrito, sem formatação markdown:
             print(f"   🤫 Silêncio detectado (RMS: {result.get('rms',0):.5f}) - Respeitando veredito e pulando Forense.")
             return result
         # ──────────────────────────────────────────────────────────────────────────
+
+        # ─── GUARD RAG: Veredito Final do RAG encerra todo o pipeline ─────────────
+        # Se o classifier.py já definiu rag_final_verdict, não há nada a processar aqui.
+        # RAG Acústico com score ≥ 0.72 é mais confiável que forensics ou LLM para padrões conhecidos.
+        if result.get("rag_final_verdict"):
+            cat_rag = result["rag_final_verdict"]
+            padrao_rag = result.get("padrao_rag", "")
+            score_rag = result.get("score_sintetico", 0.0)
+            print(f"   🏆 RAG GUARD: Veredito '{cat_rag}' de '{padrao_rag}' (Score={score_rag:.3f}) — Forense e LLM ignorados.")
+            result["categoria"] = cat_rag
+            result["classificacao"] = cat_rag
+            result["confianca"] = "ALTA"
+            return result
+        # ──────────────────────────────────────────────────────────────────────────
         
         if duration >= 5.0:
             # Garante que o diarizador está carregado (Lazy Loading)

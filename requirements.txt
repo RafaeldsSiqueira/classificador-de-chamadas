@@ -5,7 +5,7 @@ scipy==1.15.3
 soundfile==0.13.1
 google-genai==1.63.0
 psutil==7.2.2
-webrtcvad-wheels
+
 fastapi==0.121.3
 uvicorn==0.38.0
 redis
@@ -17,8 +17,9 @@ sentence-transformers==5.2.2
 # paraphrase-multilingual-MiniLM-L12-v2 baixado automaticamente pelo rag_search.py
 groq==1.0.0
 tenacity==9.1.4
-torch>=2.1.2
-torchaudio>=2.1.2
+torch>=2.1.2,<3.0.0        # Silero VAD v4.0 — carregado via torch.hub no __init__ do CallClassifier
+torchaudio>=2.1.2,<3.0.0   # Necessário para torchaudio.load() no pré-filtro do Silero VAD
+# webrtcvad-wheels removido em v4.0 — substituído pelo Silero VAD (rede neural, superior)
 pyannote.audio==4.0.4
 chromadb>=1.0.0
 tabulate

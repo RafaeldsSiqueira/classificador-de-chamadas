@@ -26,7 +26,7 @@ def debug_transcription():
         y, sr = classifier.load_audio(full_path)
         if y is None: continue
         
-        is_beep, beep_freq = classifier.detect_beep(y, sr)
+        is_beep, beep_freq, beep_dur = classifier.detect_beep(y, sr)
         text = classifier.transcribe(full_path)
         
         print(f"{fname[:38].ljust(40)} | {str(is_beep).ljust(6)} | '{text}'")
