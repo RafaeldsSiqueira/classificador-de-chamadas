@@ -572,8 +572,14 @@ def compute_forensic_score(overlap_ratio, turns, spectral, num_speakers, transcr
         details.append(f"Monólogo (1 falante) - Suspeita Alta em áudio curto: +{s_weight}")
 
     # D. Palavras-chave (Calculado antes para influenciar Veto)
-    keywords_robo = ["atendimento", "menu", "tecla", "opção", "pressione", "disque", "exclusivos para você", "mutirão de ofertas"]
-    keywords_humano = ["alô", "quem fala", "tá me ouvindo", "oi bom dia", "senhor", "querendo", "veículo", "quitar", "cpf", "pagar", "boleto"]
+    # CORREÇÃO v4.5: "atendimento" foi removido da lista de URA para não punir operadores de cobrança.
+    keywords_robo = ["menu", "tecla", "opção", "pressione", "disque", "exclusivos para você", "mutirão de ofertas"]
+    keywords_humano = [
+        "alô", "quem fala", "tá me ouvindo", "oi bom dia", "senhor", "querendo",
+        "veículo", "quitar", "cpf", "pagar", "boleto",
+        "gravado e monitorado", "atendimento é gravado", "ligação está sendo gravada",
+        "eu sou a", "eu sou o", "meu nome é"
+    ]
     
     texto_lower = transcricao.lower() if transcricao else ""
     has_human_keywords = False

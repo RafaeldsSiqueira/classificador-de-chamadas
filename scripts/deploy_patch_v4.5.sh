@@ -46,9 +46,19 @@ scp $SSH_OPTS plataforma_api/gpu_worker/src/thd/thd_engine.py "${REMOTE}:${REMOT
 echo ""
 echo "✅ Arquivos enviados com sucesso!"
 echo ""
-echo "⚠️  ATENÇÃO: Não se esqueça de reiniciar os containers em produção para aplicar o código:"
-echo "    ssh ${REMOTE}"
-echo "    cd ${REMOTE_DIR}"
-echo "    docker compose restart call-classifier-api call-classifier-worker"
-echo "    (e se houver compose separado para o gpu_worker, reinicie-o também)"
+echo "🔄 Limpando cache do Python e reiniciando os containers via SSH..."
+
+ssh $SSH_OPTS "${REMOTE}" bash -c "
+  cd ${REMOTE_DIR}
+  
+  echo '   → Apagando __pycache__...'
+  find . -type d -name '__pycache__' -exec rm -rf {} +
+  find . -type f -name '*.pyc' -delete
+  
+  echo '   → Reiniciando containers...'
+  docker compose restart call-classifier-api call-classifier-worker
+"
+
+echo ""
+echo "🎉 Deploy concluído! A nova versão já está rodando em produção sem cache velho."
 echo "============================================================================"
