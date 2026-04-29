@@ -386,13 +386,17 @@ class CallClassifier:
         media_rms = np.mean(rms)
         return media_rms < threshold, media_rms
 
-    def detect_beep(self, y, sr):
+    def detect_beep(self, y, sr, duration_total=0.0):
         """
         Detecta beep inicial e CLASSIFICA o tipo para evitar falsos positivos.
 
         Distingue:
-        - VOICEMAIL/URA: tom puro longo (>= 0.28s) ou seguido de silêncio → retorna True
+        - VOICEMAIL/URA: tom puro (>= 480 Hz) longo (>= 0.28s) ou seguido de silêncio → retorna True
         - PABX_RECORDER: tom curto (< 0.18s) seguido de fala imediata → retorna False
+        - PABX_RECORDER: tom na faixa 380–470 Hz (toque de discagem / Lá musical 440 Hz) → retorna False
+
+        CORREÇÃO v4.5 (2026-04-29): Frequências 380–470 Hz são típicas de beep de início
+        de gravação PABX (425 Hz Brasil, 440 Hz Lá musical). Não são caixa postal.
 
         Mantém assinatura original (bool, float) para compatibilidade com chamadores.
         """
@@ -421,6 +425,17 @@ class CallClassifier:
         peak_freq  = float(band_freqs[peak_idx])
         peak_val   = band_mag[peak_idx]
         mean_val   = np.mean(band_mag)
+
+        # ─── 2.5 Filtro de Frequência: Rejeita faixa de toque/discagem PABX ────
+        # CORREÇÃO v4.5 (2026-04-29): Frequências 380–470 Hz são típicas de:
+        #   - Toque de discagem PSTN (425 Hz — padrão BR/Europa)
+        #   - Beep de início de gravação PABX (440 Hz = Lá musical)
+        # Caixas postais reais operam acima de 480 Hz.
+        # Esses tons causavam falso positivo de "Atendimento de Máquina" em
+        # ligações com beep de gravação do próprio discador da empresa.
+        if 380 <= peak_freq <= 470:
+            print(f"   ℹ️  Beep PABX GRAVADOR ignorado: {peak_freq:.0f}Hz está na faixa de toque/discagem (380–470Hz) — não é caixa postal")
+            return False, 0.0
 
         # Tom puro: pico >= 60x a média da banda E magnitude suficiente
         # (60x é o limiar correto para rfft com band-mask 300-3400Hz,
