@@ -49,6 +49,10 @@ echo "🔁 Sincronizando src/ → plataforma_api/gpu_worker/src/..."
 rsync -a --checksum src/ plataforma_api/gpu_worker/src/
 echo "   ✅ Código fonte sincronizado."
 
+echo "🧹 Limpando cache do Python (__pycache__) para evitar código velho nas imagens Docker..."
+find . -type d -name "__pycache__" -exec rm -rf {} +
+find . -type f -name "*.pyc" -delete
+
 # 5. Build de Imagens Docker Nativas do Cluster
 echo "🐳 Redirecionando contexto Docker para dentro do Minikube..."
 eval $(minikube docker-env)
