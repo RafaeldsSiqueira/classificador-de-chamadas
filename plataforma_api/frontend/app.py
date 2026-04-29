@@ -179,6 +179,7 @@ st.sidebar.markdown("---")
 page = st.sidebar.radio("", [
     "Dashboard Operacional", 
     "Processamento (Upload)", 
+    "📥 Importar da Plataforma",
     "Auditoria & Player",
     "Gestão de Conhecimento (RAG)",
     "Relatórios IA & Qualidade"
@@ -599,7 +600,7 @@ def show_audit():
     # Filtros Top Bar — capturamos os valores para usar abaixo
     c1, c2, c3 = st.columns([1, 1, 2])
     with c1:
-        filtro_cat = st.selectbox("Filtrar Categoria", ["Todas", "HUMANO", "MÁQUINA", "CLIENTE MUDO", "LIGAÇÃO MUDA", "PADRÃO CONHECIDO", "ANÚNCIO"])
+        filtro_cat = st.selectbox("Filtrar Categoria", ["Todas", "HUMANO", "MÁQUINA", "CLIENTE MUDO", "LIGAÇÃO MUDA", "ANÚNCIO", "DESCONHECIDO"])
     with c2:
         ordenar_por = st.selectbox("Ordenar por", ["Mais Recente", "Duração (Decrescente)", "Confiança (Crescente)"])
     with c3:
@@ -1017,7 +1018,7 @@ def show_rag_manager():
                                 
                                 # Faz o polling do status até a API terminar a variável global "is_building"
                                 processado_com_sucesso = False
-                                for _ in range(60): # máx 2 minutos de espera
+                                for _ in range(150): # máx 5 minutos de espera
                                     time.sleep(2)
                                     try:
                                         s_res = requests.get(f"{API_URL}/v1/admin/rag/job_status", timeout=2)
@@ -1427,11 +1428,165 @@ def show_reports():
     else:
         st.info("👆 Selecione um relatório CSV processado para começar.")
 
+# ==============================================================================
+# PÁGINA: Importar da Plataforma
+# ==============================================================================
+
+def show_importer():
+    st.title("📥 Importar da Plataforma de Monitoramento")
+    st.markdown(
+        "Importe gravações diretamente da plataforma de monitoramento sem precisar baixar manualmente. "
+        "O extrator captura a sessão autenticada do seu Chrome e envia os links para o CCT fazer tudo automaticamente."
+    )
+
+    # ── Instruções de uso ──────────────────────────────────────────────────────
+    with st.expander("📋 Como usar — Passo a passo", expanded=False):
+        st.markdown("""
+        **Pré-requisito:** `playwright` instalado na máquina (`pip install playwright && playwright install chromium`)
+
+        **Passo 1 — Abra o Chrome com a porta de debug:**
+        ```bash
+        google-chrome --remote-debugging-port=9222 --user-data-dir="/tmp/chrome-temp"
+        ```
+
+        **Passo 2 — Na janela do Chrome que abriu:**
+        - Conecte-se à VPN
+        - Faça o login normalmente (usuário + senha + 2FA)
+        - Aplique os filtros de data/campanha
+        - Clique em **Gerar Relatório** e aguarde a tabela aparecer
+
+        **Passo 3 — No terminal, rode o extrator:**
+        ```bash
+        python scripts/extrator_helper.py --api-url http://localhost:8000
+        ```
+        *(Ajuste a URL se o CCT estiver em outro servidor)*
+
+        **Passo 4 — Nesta tela:**
+        - Clique em **🔄 Verificar Sessão** para confirmar que os dados chegaram
+        - Defina um nome de lote e clique em **▶️ Baixar e Classificar Tudo**
+        """)
+
+    st.markdown("---")
+
+    # ── Área principal: status da sessão ──────────────────────────────────────
+    col_status, col_action = st.columns([3, 2])
+
+    with col_status:
+        st.markdown("##### 📡 Status da Sessão")
+
+        if st.button("🔄 Verificar Sessão", use_container_width=True):
+            st.session_state["importer_status"] = None  # Força refresh
+
+        # Busca o status da sessão na API
+        if "importer_status" not in st.session_state:
+            st.session_state["importer_status"] = None
+
+        try:
+            res = requests.get(f"{API_URL}/v1/importer/status", headers=api_headers(), timeout=5)
+            importer_data = res.json() if res.status_code == 200 else {}
+        except Exception as e:
+            importer_data = {}
+            st.error(f"Erro ao conectar com a API: {e}")
+
+        status = importer_data.get("status", "empty")
+        total  = importer_data.get("total", 0)
+        base_url_detectado = importer_data.get("base_url", "")
+        recebido_em = importer_data.get("recebido_em", "")
+        expira_em   = importer_data.get("expira_em_segundos", 0)
+
+        if status == "ready" and total > 0:
+            minutos = expira_em // 60
+            st.markdown(f"""
+            <div style="background:rgba(0,200,81,0.1);border:1px solid #00C851;border-radius:8px;padding:16px;">
+                <p style="color:#00C851;font-weight:800;font-size:18px;margin:0;">✅ {total} gravações prontas para importar</p>
+                <p style="color:#AAAAAA;font-size:13px;margin:4px 0 0 0;">Host: <code>{base_url_detectado}</code></p>
+                <p style="color:#AAAAAA;font-size:13px;margin:4px 0 0 0;">Recebido: {recebido_em[:19].replace('T',' ')}</p>
+                <p style="color:#FFBB33;font-size:12px;margin:4px 0 0 0;">⏱️ Sessão expira em ~{minutos} minutos</p>
+            </div>
+            """, unsafe_allow_html=True)
+        elif status == "empty":
+            st.markdown("""
+            <div style="background:rgba(112,0,255,0.08);border:1px solid rgba(112,0,255,0.3);border-radius:8px;padding:16px;">
+                <p style="color:#9370DB;font-weight:600;font-size:16px;margin:0;">⏳ Aguardando dados do extrator</p>
+                <p style="color:#AAAAAA;font-size:13px;margin:8px 0 0 0;">Execute o <code>extrator_helper.py</code> na sua máquina seguindo o passo a passo acima.</p>
+            </div>
+            """, unsafe_allow_html=True)
+        else:
+            st.warning("Status desconhecido. Tente verificar novamente.")
+
+    with col_action:
+        st.markdown("##### ⚙️ Configurar e Iniciar")
+        batch_name = st.text_input(
+            "Nome do Lote",
+            value="Importacao_Plataforma",
+            help="Nome para agrupar estas gravações nos relatórios",
+            key="importer_batch_name"
+        )
+
+        pode_iniciar = status == "ready" and total > 0
+
+        if st.button(
+            f"▶️ Baixar e Classificar {total} gravações" if pode_iniciar else "▶️ Baixar e Classificar",
+            type="primary",
+            disabled=not pode_iniciar,
+            use_container_width=True,
+            key="importer_start_btn"
+        ):
+            with st.spinner(f"Iniciando download de {total} gravações..."):
+                try:
+                    resp = requests.post(
+                        f"{API_URL}/v1/importer/start",
+                        params={"batch_name": batch_name},
+                        headers=api_headers(),
+                        timeout=15
+                    )
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        st.success(f"🚀 {data.get('message', 'Processo iniciado!')}")
+                        st.info("Acompanhe o progresso na aba **Auditoria & Player** — os resultados aparecem conforme o Worker classifica.")
+                    else:
+                        st.error(f"Erro ao iniciar: {resp.text}")
+                except Exception as e:
+                    st.error(f"Falha de conexão: {e}")
+
+    # ── Preview das gravações detectadas ──────────────────────────────────────
+    if status == "ready" and total > 0:
+        st.markdown("---")
+        st.markdown(f"##### 📋 Prévia das {total} gravações detectadas")
+
+        gravacoes = importer_data.get("gravacoes", [])
+        status_jobs = importer_data.get("status_jobs", {})
+
+        if gravacoes:
+            df_preview = pd.DataFrame([
+                {
+                    "#": i + 1,
+                    "UniqueID": g.get("uniqueid", ""),
+                    "ID Audio": g.get("id", ""),
+                    "Status": status_jobs.get(g.get("uniqueid", ""), {}).get("status", "⏳ Aguardando")
+                }
+                for i, g in enumerate(gravacoes)
+            ])
+            st.dataframe(df_preview, use_container_width=True, hide_index=True, height=350)
+
+            # Mostra resumo de status após download iniciado
+            if status_jobs:
+                n_queued = sum(1 for v in status_jobs.values() if v.get("status") == "queued")
+                n_errors = sum(1 for v in status_jobs.values() if "erro" in str(v.get("status", "")))
+                c1, c2 = st.columns(2)
+                with c1:
+                    st.metric("✅ Enfileiradas", n_queued)
+                with c2:
+                    st.metric("❌ Erros de Download", n_errors)
+
+
 # Roteamento
 if page == "Dashboard Operacional":
     show_dashboard()
 elif page == "Processamento (Upload)":
     show_upload()
+elif page == "📥 Importar da Plataforma":
+    show_importer()
 elif page == "Auditoria & Player":
     show_audit()
 elif page == "Gestão de Conhecimento (RAG)":

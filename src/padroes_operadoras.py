@@ -205,6 +205,95 @@ CLASSIFICACAO_POR_PADRAO = {
     "ura_atendimento": "ATENDIMENTO DE MÁQUINA",
 }
 
+# ─────────────────────────────────────────────────────────────────────────────
+# FONTE ÚNICA DE VERDADE: Triggers de Anúncio de Operadora
+#
+# Usada em DOIS pontos do classifier.py:
+#   1. self.triggers["ANÚNCIO DE OPERADORA"]  → classificação heurística direta
+#   2. FRASES_OPERADORA no Fator F3b          → veto sobre match RAG de voicemail
+#
+# Para adicionar um novo padrão de operadora, basta incluir aqui.
+# A sincronização é automática nos dois pontos via import.
+# ─────────────────────────────────────────────────────────────────────────────
+TRIGGERS_ANUNCIO_OPERADORA = [
+    # ── Número inexistente / incorreto ──────────────────────────────────────
+    "não foi possível completar",
+    "nao foi possivel completar",
+    "número que você discou não existe",
+    "este número de telefone não existe",
+    "número de telefone não existe",
+    "o número discado está incorreto",
+    "não foi possível completar sua chamada",
+    "número chamado mudou",
+    "este telefone não recebe chamadas",
+    "número inexistente",
+    "numero inexistente",
+    "número não existe",
+    "numero nao existe",
+    "este número não existe",
+    "número fora de serviço",
+    "numero fora de servico",
+    "telefone desligado",
+    "número desativado",
+    "numero desativado",
+    "verifique o número",
+    "verifique o número discado",
+    "verifique o número e tente novamente",
+    "temporariamente fora de serviço",
+    "temporariamente fora de servico",
+    "atenção este número encontra-se",
+
+    # ── Bloqueio / Restrição financeira ─────────────────────────────────────
+    "temporariamente programado para não receber",
+    "encontra-se bloqueado",
+    "chamada não autorizada",
+    "chamada terminada",
+    "seus créditos terminaram",
+    "saldo insuficiente",
+    "o saldo é insuficiente",
+    "validade dos seus créditos expirou",
+    "faça uma recarga",
+    "bloqueado para este tipo de chamada",
+
+    # ── Falha de rede / Congestionamento ────────────────────────────────────
+    "todas as linhas estão ocupadas",
+    "a rede está ocupada",
+    "no momento não é possível completar",
+    "serviço indisponível no momento",
+    "circuito não disponível",
+    "sistema temporariamente indisponível",
+    "aguarde e tente novamente",
+
+    # ── Fora de área / Sem cobertura ────────────────────────────────────────
+    "fora da área de cobertura",
+    "fora de área",
+    "fora de area",
+    "indisponível no momento",
+    "temporariamente indisponível",
+    "sem cobertura",
+
+    # ── Tente mais tarde ────────────────────────────────────────────────────
+    "tente mais tarde",
+    "tente novamente mais tarde",
+    "ligue novamente mais tarde",
+    "por favor tente mais tarde",
+
+    # ── Assinante / Celular ─────────────────────────────────────────────────
+    "assinante desligado",
+    "assinante fora",
+    "número inválido",
+    "celular desligado",
+    "não pode atender",
+
+    # ── Frases ambíguas usadas apenas por operadoras (nunca por humanos) ────
+    "aguarde enquanto",
+    "o número que você",
+    "o numero que voce",
+    "fora de serviço",
+    "fora de servico",
+]
+
+
 def detectar_padrao_operadora(transcricao):
     """
     Detecta se a transcrição corresponde a algum padrão conhecido de operadora.

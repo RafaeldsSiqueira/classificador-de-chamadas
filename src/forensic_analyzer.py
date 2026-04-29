@@ -165,14 +165,18 @@ def detect_early_beep(audio_path, duration_limit=2.5):
     Distingue fisicamente dois tipos:
 
     1. BEEP DE CAIXA POSTAL / URA (máquina):
-       - Tom puro longo: >= 0.3s de duração sustentada
+       - Tom puro ACIMA de 480 Hz com duração sustentada >= 0.3s
        - Seguido de silêncio ou nova mensagem gravada
        - Indica que a linha foi atendida por sistema automatizado
 
     2. BEEP DE GRAVAÇÃO PABX (falso positivo):
-       - Tom curto: < 0.2s de duração
-       - Seguido imediatamente de fala (energia de voz alta logo após)
+       - Frequência na faixa 380–470 Hz (toque de discagem ou Lá musical 440 Hz)
+       - Tom curto (< 0.2s) seguido imediatamente de fala
        - Indica apenas o sinal de início de gravação do ramal
+
+    CORREÇÃO v4.5 (2026-04-29): Frequências 380–470 Hz (425 Hz BR/Europa, 440 Hz Lá
+    musical) são beeps de gravação PABX, não de caixa postal. Eram fonte de falso
+    positivo de "ATENDIMENTO DE MÁQUINA" em ligações humanas.
 
     Retorna:
         (is_voicemail_beep: bool, beep_type: str, peak_freq: float)
@@ -204,6 +208,18 @@ def detect_early_beep(audio_path, duration_limit=2.5):
         peak_freq  = float(band_freqs[peak_idx])
         peak_val   = band_mag[peak_idx]
         mean_val   = np.mean(band_mag)
+
+        # ─── 2.5 Filtro de Frequência: Rejeita faixa de toque/discagem PABX ────
+        # CORREÇÃO v4.5 (2026-04-29): Frequências 380–470 Hz são típicas de:
+        #   - Toque de discagem PSTN (425 Hz — padrão BR/Europa)
+        #   - Beep de início de gravação PABX (440 Hz = Lá musical)
+        # Caixas postais reais operam acima de 480 Hz.
+        if 380 <= peak_freq <= 470:
+            logging.info(
+                f"   ℹ️  Beep PABX GRAVADOR ignorado (forensic): {peak_freq:.0f}Hz na faixa "
+                f"de toque/discagem (380–470Hz) — não é caixa postal"
+            )
+            return False, "PABX_RECORDER", peak_freq
 
         # Tom puro: pico deve ser pelo menos 60x acima da média da banda
         is_pure_tone = (peak_val > mean_val * 60) and (peak_val > 5.0)
@@ -556,8 +572,14 @@ def compute_forensic_score(overlap_ratio, turns, spectral, num_speakers, transcr
         details.append(f"Monólogo (1 falante) - Suspeita Alta em áudio curto: +{s_weight}")
 
     # D. Palavras-chave (Calculado antes para influenciar Veto)
-    keywords_robo = ["atendimento", "menu", "tecla", "opção", "pressione", "disque", "exclusivos para você", "mutirão de ofertas"]
-    keywords_humano = ["alô", "quem fala", "tá me ouvindo", "oi bom dia", "senhor", "querendo", "veículo", "quitar", "cpf", "pagar", "boleto"]
+    # CORREÇÃO v4.5: "atendimento" foi removido da lista de URA para não punir operadores de cobrança.
+    keywords_robo = ["menu", "tecla", "opção", "pressione", "disque", "exclusivos para você", "mutirão de ofertas"]
+    keywords_humano = [
+        "alô", "quem fala", "tá me ouvindo", "oi bom dia", "senhor", "querendo",
+        "veículo", "quitar", "cpf", "pagar", "boleto",
+        "gravado e monitorado", "atendimento é gravado", "ligação está sendo gravada",
+        "eu sou a", "eu sou o", "meu nome é"
+    ]
     
     texto_lower = transcricao.lower() if transcricao else ""
     has_human_keywords = False

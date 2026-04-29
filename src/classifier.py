@@ -9,7 +9,7 @@ import shutil
 import subprocess
 from datetime import datetime
 from rag_search import RagSearchEngine
-from padroes_operadoras import detectar_padrao_operadora, PADROES_OPERADORAS
+from padroes_operadoras import detectar_padrao_operadora, PADROES_OPERADORAS, TRIGGERS_ANUNCIO_OPERADORA
 from diarization import SpeakerDiarizer
 
 class CallClassifier:
@@ -29,6 +29,25 @@ class CallClassifier:
         print(f"Carregando modelo Whisper: {model_size}...")
         self.model = WhisperModel(model_size, device=device, compute_type=compute_type)
 
+        # ── Silero VAD v4.0 — pré-filtro neural de voz (substitui webrtcvad) ────────────────
+        # Modelo leve (2 MB), carregado 1 vez e reutilizado em cada transcribe().
+        # Distingue voz real de chiado, ruído de linha e beep — webrtcvad não conseguia.
+        self._silero_vad = None
+        try:
+            import torch
+            _silero_model, _ = torch.hub.load(
+                repo_or_dir="snakers4/silero-vad",
+                model="silero_vad",
+                trust_repo=True,
+                force_reload=False,
+            )
+            _silero_model.eval()
+            self._silero_vad = _silero_model
+            print("✅ Silero VAD carregado (v4.0 — substituindo webrtcvad)")
+        except Exception as e_silero_init:
+            print(f"⚠️  Silero VAD não pôde ser carregado ({e_silero_init}). "
+                  "Continuando com o VAD interno do faster-whisper.")
+
         # Inicializa RAG (Busca Semântica)
         self.rag = RagSearchEngine()
         
@@ -42,12 +61,7 @@ class CallClassifier:
                 "grave seu recado", "após o bip", "deixe o seu recado",
                 "sua chamada está sendo encaminhada"
             ],
-            "ANÚNCIO DE OPERADORA": [
-                "número de telefone não existe", "chamada terminada", 
-                "saldo insuficiente", "não foi possível completar",
-                "não pode atender", "fora de área", "número inexistente",
-                "este número não existe", "temporariamente indisponível"
-            ]
+            "ANÚNCIO DE OPERADORA": TRIGGERS_ANUNCIO_OPERADORA
         }
         
         # Padrões Conhecidos
@@ -372,13 +386,17 @@ class CallClassifier:
         media_rms = np.mean(rms)
         return media_rms < threshold, media_rms
 
-    def detect_beep(self, y, sr):
+    def detect_beep(self, y, sr, duration_total=0.0):
         """
         Detecta beep inicial e CLASSIFICA o tipo para evitar falsos positivos.
 
         Distingue:
-        - VOICEMAIL/URA: tom puro longo (>= 0.28s) ou seguido de silêncio → retorna True
+        - VOICEMAIL/URA: tom puro (>= 480 Hz) longo (>= 0.28s) ou seguido de silêncio → retorna True
         - PABX_RECORDER: tom curto (< 0.18s) seguido de fala imediata → retorna False
+        - PABX_RECORDER: tom na faixa 380–470 Hz (toque de discagem / Lá musical 440 Hz) → retorna False
+
+        CORREÇÃO v4.5 (2026-04-29): Frequências 380–470 Hz são típicas de beep de início
+        de gravação PABX (425 Hz Brasil, 440 Hz Lá musical). Não são caixa postal.
 
         Mantém assinatura original (bool, float) para compatibilidade com chamadores.
         """
@@ -407,6 +425,17 @@ class CallClassifier:
         peak_freq  = float(band_freqs[peak_idx])
         peak_val   = band_mag[peak_idx]
         mean_val   = np.mean(band_mag)
+
+        # ─── 2.5 Filtro de Frequência: Rejeita faixa de toque/discagem PABX ────
+        # CORREÇÃO v4.5 (2026-04-29): Frequências 380–470 Hz são típicas de:
+        #   - Toque de discagem PSTN (425 Hz — padrão BR/Europa)
+        #   - Beep de início de gravação PABX (440 Hz = Lá musical)
+        # Caixas postais reais operam acima de 480 Hz.
+        # Esses tons causavam falso positivo de "Atendimento de Máquina" em
+        # ligações com beep de gravação do próprio discador da empresa.
+        if 380 <= peak_freq <= 470:
+            print(f"   ℹ️  Beep PABX GRAVADOR ignorado: {peak_freq:.0f}Hz está na faixa de toque/discagem (380–470Hz) — não é caixa postal")
+            return False, 0.0
 
         # Tom puro: pico >= 60x a média da banda E magnitude suficiente
         # (60x é o limiar correto para rfft com band-mask 300-3400Hz,
@@ -487,87 +516,98 @@ class CallClassifier:
 
 
     def transcribe(self, file_path, use_vad=True, is_rescue=False):
-        # Tenta importar webrtcvad-wheels (binários pré-compilados) ou webrtcvad padrão
-        # Se falhar, segue sem VAD (apenas Whisper)
-        vad_available = False
-        try:
-            import webrtcvad
-            vad_available = True
-        except ImportError:
-            # print("⚠️ webrtcvad não encontrado. Rodando apenas com Whisper.")
-            pass
-        
-        if use_vad and vad_available:
-            try:
-                # 0. VAD Check (Otimização)
-                vad = webrtcvad.Vad(2) # 2 = Agressivo
-                
-                cmd = [
-                    "ffmpeg", "-nostdin", "-i", file_path, 
-                    "-f", "s16le", "-ac", "1", "-ar", "16000", "-"
-                ]
-                raw_audio = subprocess.check_output(cmd, stderr=subprocess.DEVNULL)
-                
-                # Frames de 30ms @ 16kHz = 960 bytes
-                frame_size = 960
-                offset = 0
-                voiced_frames = 0
-                total_frames = 0
-                
-                while offset + frame_size < len(raw_audio):
-                    frame = raw_audio[offset:offset+frame_size]
-                    if vad.is_speech(frame, 16000):
-                        voiced_frames += 1
-                    total_frames += 1
-                    offset += frame_size
-                    
-                if total_frames > 10:
-                    ratio = voiced_frames / total_frames
-                    if ratio < 0.005: # < 0.5% de voz
-                        # print(f"DEBUG VAD: Sem voz detec ({ratio:.1%}), mas SEGUINDO para Whisper (Rescue Mode).")
-                        # Em vez de retornar "", deixamos passar (pass).
-                        # O filtro de alucinações (is_hallucination) vai segurar se for lixo.
-                        pass
-            except Exception:
-                pass # Falha silenciosa no VAD, segue pro Whisper normal
+        """
+        Transcreve o áudio usando faster-whisper com Silero VAD como pré-filtro neural.
 
+        MELHORIA v4.0 — Silero VAD (substitui webrtcvad):
+        - O webrtcvad era baseado em energia (volume), confundindo chiado/ruído/beep com voz.
+        - O Silero é uma rede neural leve (2 MB) que entende o que é voz de verdade.
+        - Efeito prático: elimina alucinações do Whisper em áudios sem fala e acelera
+          a transcrição ao descartar frames mudos antes de chegarem ao modelo pesado.
+        """
+
+        # ── Silero VAD: pré-triagem neural (só executa se use_vad=True e modelo carregado) ─────
+        if use_vad and hasattr(self, '_silero_vad') and self._silero_vad is not None:
+            try:
+                import torch
+                import torchaudio
+
+                # Carrega o áudio como tensor float32 mono 16 kHz
+                waveform, sr_orig = torchaudio.load(file_path)
+                if waveform.shape[0] > 1:
+                    waveform = waveform.mean(dim=0, keepdim=True)  # Mono
+                if sr_orig != 16000:
+                    resampler = torchaudio.transforms.Resample(sr_orig, 16000)
+                    waveform = resampler(waveform)
+
+                audio_1d = waveform.squeeze(0)  # shape: [N]
+
+                # Silero requer chunks exatos de 512 amostras @ 16kHz
+                CHUNK_SIZE = 512
+                speech_probs = []
+                self._silero_vad.reset_states()
+                with torch.no_grad():
+                    for i in range(0, len(audio_1d) - CHUNK_SIZE + 1, CHUNK_SIZE):
+                        chunk = audio_1d[i:i + CHUNK_SIZE].unsqueeze(0)
+                        p = self._silero_vad(chunk, 16000).item()
+                        speech_probs.append(p)
+
+                # Se nenhum frame ultrapassar o limiar de 0.45, não há voz real
+                has_voice = any(p > 0.45 for p in speech_probs) if speech_probs else True
+
+                if not has_voice:
+                    if not is_rescue:
+                        print("   🔇 Silero VAD: nenhuma voz detectada — acionando modo resgate sem VAD.")
+                        return self.transcribe(file_path, use_vad=False, is_rescue=True)
+                    else:
+                        print("   🔇 Silero VAD (resgate): áudio realmente sem fala. Retornando vazio.")
+                        return ""
+                else:
+                    voiced_ratio = sum(1 for p in speech_probs if p > 0.45) / max(len(speech_probs), 1)
+                    print(f"   🗣️  Silero VAD: voz confirmada em {voiced_ratio:.0%} dos frames.")
+
+            except Exception as e_silero:
+                # Falha silenciosa: o Whisper decide sozinho se não houver voz
+                print(f"   ⚠️  Silero VAD falhou ({e_silero}), prosseguindo com Whisper direto.")
+
+        # ── Whisper (faster-whisper) ─────────────────────────────────────────────────────────
         # MELHORIA v3.2: Parâmetros otimizados para large-v3-turbo
         # - Removido initial_prompt (estava sendo transcrito literalmente!)
         # - language="pt" + task="transcribe" força português
         # - temperature=0 para determinismo
         # - beam_size=10 para melhor qualidade
+        # - vad_filter do faster-whisper permanece ATIVO como segunda camada de proteção
         segments, _ = self.model.transcribe(
-            file_path, 
+            file_path,
             language="pt",
             task="transcribe",
             beam_size=10,
             temperature=0.0,
             condition_on_previous_text=False,
-            no_speech_threshold=0.95, # Mais permissivo (antes 0.6)
+            no_speech_threshold=0.95,
             compression_ratio_threshold=2.4,
             log_prob_threshold=-1.0,
             vad_filter=use_vad,
             vad_parameters=dict(min_silence_duration_ms=3000, speech_pad_ms=400) if use_vad else None
         )
         text = " ".join([s.text for s in segments]).strip().lower()
-        
-        # FILTRO DE ALUCINAÇÃO (Ativado v3.5)
-        # Verifica se o texto gerado é uma alucinação conhecida
+
+        # ── Filtro de Alucinação (v3.5) ─────────────────────────────────────────────────────
         if self.is_hallucination(text):
             print(f"   ⚠️  Alucinação detectada e filtrada: '{text}'")
             text = ""
-            
-        # NOVA LÓGICA DE RESGATE VAD
+
+        # ── Resgate final (áudio longo que o VAD cortou todo) ────────────────────────────────
         if use_vad and not text and not is_rescue:
             try:
                 import librosa
                 dur = librosa.get_duration(path=file_path)
                 if dur >= 5.0:
-                    print("   ⚠️  VAD filtrou tudo. Tentando resgate sem VAD...")
+                    print("   ⚠️  Whisper+VAD retornou vazio. Tentando resgate sem VAD...")
                     return self.transcribe(file_path, use_vad=False, is_rescue=True)
             except Exception as e:
-                print(f"   ⚠️  Erro ao ler tamanho para resgate VAD: {e}")
-                
+                print(f"   ⚠️  Erro ao ler duração para resgate VAD: {e}")
+
         return text
 
     def classify(self, file_path):
@@ -595,9 +635,12 @@ class CallClassifier:
         result["duracao"] = duration
         result["rms"] = rms_val
         
+        force_human_pipeline = False
+        text_resgatado = ""
+        
         # Verifica se realmente não tem áudio (RMS muito baixo)
-        # Threshold ajustado: RMS < 0.01 para considerar sem áudio útil
-        if rms_val < 0.01:
+        # Threshold ajustado: RMS < 0.005 para considerar sem áudio útil
+        if rms_val < 0.005:
             # Silêncio absoluto ou ruído mínimo
             # Mas antes de marcar como LIGAÇÃO MUDA, vamos tentar transcrever se houver o mínimo de sinal
             # Voicemail muitas vezes tem volume baixo
@@ -627,16 +670,29 @@ class CallClassifier:
                         ]
                         is_voicemail = any(kw in text_low.lower() for kw in voicemail_keywords)
                         
+                        human_keywords = [
+                            "alô", "alo", "oi", "pronto", "quem", "bom dia", "boa tarde", "boa noite",
+                            "tá bom", "sim", "não", "próximo", "fala", "diga"
+                        ]
+                        is_human = any(kw in text_low.lower() for kw in human_keywords)
+                        
                         if is_voicemail:
                             print(f"   🎙️  Voicemail RESGATADO em baixo volume (RMS: {rms_val:.5f}): '{text_low}'")
                             classification = "ATENDIMENTO DE MÁQUINA"
                             detalhes = f"Voicemail de baixo volume detectado - RMS: {rms_val:.5f}"
                             force_machine = True
                             result["transcricao"] = text_low
+                        elif is_human:
+                            print(f"   🗣️  Fala HUMANA RESGATADA em baixo volume (RMS: {rms_val:.5f}): '{text_low}'")
+                            force_human_pipeline = True
+                            text_resgatado = text_low
                 except Exception as e:
                     print(f"Erro ao transcrever baixo volume: {e}")
 
-            if not force_machine:
+            if force_human_pipeline:
+                 text = text_resgatado
+                 is_silence = False
+            elif not force_machine:
                 if rms_val < 0.002:
                     result["classificacao"] = "LIGAÇÃO MUDA"
                     result["metodo"] = "Regra"
@@ -644,7 +700,7 @@ class CallClassifier:
                     result["candidato_rag"] = True
                     result["detalhes"] = f"Silêncio Técnico (Sem áudio) - RMS: {rms_val:.5f}"
                 else:
-                    # RMS muito baixo (0.002-0.01) - também é ligação muda se não salvou acima
+                    # RMS muito baixo (0.002-0.005) - também é ligação muda se não salvou acima
                     result["classificacao"] = "LIGAÇÃO MUDA"
                     result["metodo"] = "Regra"
                     result["origem_conhecida"] = False
@@ -941,14 +997,34 @@ class CallClassifier:
             
             if conexao_estabelecida:
                 if is_beep:
-                    # BEEP + SILÊNCIO = ATENDIMENTO DE MÁQUINA (Caixa Postal / URA gravadora)
-                    result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
-                    result["metodo"] = "Regra"
-                    result["origem_conhecida"] = False
-                    result["candidato_rag"] = True
-                    result["detalhes"] = f"Atendimento após beep sem fala (Caixa Postal detectada) - RMS: {rms_val:.5f} - Dur: {duration:.1f}s"
+                    # BEEP + SILÊNCIO: distinguir Caixa Postal vs Cliente Mudo pela DURAÇÃO
+                    #
+                    # Caixa Postal / URA gravadora:
+                    #   → Beep curto → silêncio breve → áudio encerra (duração tipicamente < 8s)
+                    #
+                    # Cliente Mudo com beep de PABX:
+                    #   → Beep de aviso de gravação → cliente atende mas não fala
+                    #   → A linha FICA ABERTA por muito tempo (>= 8s)
+                    #
+                    # Regra: se duração >= 8s com beep → provavelmente CLIENTE MUDO (linha presa)
+                    #        se duração <  8s com beep → provavelmente MÁQUINA (caixa postal/URA)
+                    LIMIAR_CLIENTE_MUDO_COM_BEEP = 8.0  # segundos
+                    if duration >= LIMIAR_CLIENTE_MUDO_COM_BEEP:
+                        print(f"   🔍 Beep detectado MAS duração longa ({duration:.1f}s ≥ {LIMIAR_CLIENTE_MUDO_COM_BEEP}s) → provável CLIENTE MUDO com beep de PABX")
+                        result["classificacao"] = "CLIENTE MUDO"
+                        result["metodo"] = "Regra"
+                        result["origem_conhecida"] = False
+                        result["candidato_rag"] = True
+                        result["detalhes"] = f"Beep de PABX + linha presa longa sem fala - RMS: {rms_val:.5f} - Dur: {duration:.1f}s"
+                    else:
+                        print(f"   🤖 Beep + silêncio curto ({duration:.1f}s) → ATENDIMENTO DE MÁQUINA (Caixa Postal/URA)")
+                        result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
+                        result["metodo"] = "Regra"
+                        result["origem_conhecida"] = False
+                        result["candidato_rag"] = True
+                        result["detalhes"] = f"Atendimento após beep sem fala (Caixa Postal detectada) - RMS: {rms_val:.5f} - Dur: {duration:.1f}s"
                 else:
-                    # CLIENTE MUDO: Alguém atendeu mas não fala
+                    # CLIENTE MUDO: Alguém atendeu mas não fala (sem beep algum)
                     result["classificacao"] = "CLIENTE MUDO"
                     result["metodo"] = "Regra"
                     result["origem_conhecida"] = False
@@ -1056,22 +1132,39 @@ class CallClassifier:
                 is_humano_pattern = 'humano' in classificacao_especifica.lower() or 'humano' in pattern_name.lower()
 
                 # ── FATOR F3: Blacklist de Frases de Anúncio de Operadora ────────────────
-                # Frases que só máquinas/operadoras pronunciam — veto ABSOLUTO sobre HUMANO
-                FRASES_MAQUINA = [
-                    'não foi possível completar', 'nao foi possivel completar',
-                    'disser seu nome', 'fora de área', 'fora de area',
-                    'tente mais tarde', 'número não existe', 'numero nao existe',
-                    'assinante desligado', 'assinante fora', 'número inválido',
-                    'verifique o número', 'celular desligado', 'temporariamente',
-                    'aguarde enquanto', 'o número que você', 'o numero que voce',
-                ]
-                has_machine_phrase = any(f in transcription_lower for f in FRASES_MAQUINA)
+                # Fonte única: TRIGGERS_ANUNCIO_OPERADORA (padroes_operadoras.py)
+                # Veto ABSOLUTO: anula qualquer padrão RAG (humano OU voicemail) pois estas
+                # frases indicam rejeição ANTES do atendimento, nunca dentro de um voicemail.
+                has_machine_phrase = any(f in transcription_lower for f in TRIGGERS_ANUNCIO_OPERADORA)
+
+                # F3a: Veto sobre padrão HUMANO (comportamento original)
                 if has_machine_phrase and is_humano_pattern:
-                    frase_detectada = next(f for f in FRASES_MAQUINA if f in transcription_lower)
-                    print(f"   🚫 VETO F3 (Frase de Operadora): '{frase_detectada}' anula RAG HUMANO ({pattern_name})")
+                    frase_detectada = next(f for f in TRIGGERS_ANUNCIO_OPERADORA if f in transcription_lower)
+                    print(f"   🚫 VETO F3a (Frase de Operadora): '{frase_detectada}' anula RAG HUMANO ({pattern_name})")
                     result["detalhes"] += f" [VETO: Frase de operadora detectada — RAG HUMANO rejeitado]"
                     result["force_llm"] = True
                     # Não retorna: deixa o LLM decidir
+
+                # F3b: Veto sobre padrão de VOICEMAIL/CAIXA POSTAL
+                # "não foi possível completar" é anúncio de operadora, nunca mensagem de voicemail.
+                # Impede que embeddings similares de "ligação/chamada" capturem padrões errados.
+                elif has_machine_phrase and not is_humano_pattern:
+                    is_voicemail_pattern_name = any(kw in pattern_name.lower() for kw in
+                        ['voicemail', 'voice', 'correio', 'caixa', 'postal', 'recado', 'mensagem'])
+                    is_voicemail_pattern_text = any(kw in pattern_text for kw in [
+                        'encaminhada', 'caixa postal', 'correio de voz',
+                        'após o sinal', 'após o bip', 'grave seu',
+                        'deixe seu recado', 'deixe sua mensagem',
+                    ])
+                    if is_voicemail_pattern_name or is_voicemail_pattern_text:
+                        frase_detectada = next(f for f in TRIGGERS_ANUNCIO_OPERADORA if f in transcription_lower)
+                        print(f"   🚫 VETO F3b (Frase de Operadora vs RAG Voicemail): '{frase_detectada}' invalida padrão '{pattern_name}' → classificando como ANÚNCIO DE OPERADORA")
+                        result["classificacao"] = "ANÚNCIO DE OPERADORA"
+                        result["metodo"] = "Heurística (Veto F3b)"
+                        result["origem_conhecida"] = False
+                        result["candidato_rag"] = True
+                        result["detalhes"] = f"Gatilho: '{frase_detectada}' [VETO F3b: Frase de operadora invalida RAG Voicemail ({pattern_name} score={rag_score:.2f})]"
+                        return self.normalize_result(result)
 
                 else:
                     # ── FATOR F4: Auto-Correção URA tem prioridade sobre HUMANO ──────────────
@@ -1137,13 +1230,23 @@ class CallClassifier:
                                                 validation_passed = False
 
                                     if validation_passed:
-                                        result["classificacao"] = "PADRÃO CONHECIDO"
-                                        result["subcategoria"] = classificacao_especifica.upper()
+                                        cat_rag = rag_match.get('classificacao', '').upper()
+                                        if "HUMANO" in cat_rag or "HUMANO" in classificacao_especifica.upper():
+                                            result["classificacao"] = "ATENDIMENTO HUMANO"
+                                        elif "OPERADORA" in cat_rag or "OPERADORA" in classificacao_especifica.upper():
+                                            result["classificacao"] = "ANÚNCIO DE OPERADORA"
+                                        elif "CLIENTE MUDO" in cat_rag or "CLIENTE MUDO" in classificacao_especifica.upper():
+                                            result["classificacao"] = "CLIENTE MUDO"
+                                        elif "MUDA" in cat_rag or "MUDA" in classificacao_especifica.upper():
+                                            result["classificacao"] = "LIGAÇÃO MUDA"
+                                        else:
+                                            result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
+                                            
                                         result["padrao_rag"] = pattern_name
                                         result["metodo"] = f"RAG ({pattern_name})"
                                         result["origem_conhecida"] = True
                                         result["candidato_rag"] = False
-                                        result["detalhes"] = f"RAG SEMANTIC MATCH: {pattern_name} (Score: {rag_score:.2f} - Conf: {conf_tipo:.2f}) - Tipo: {classificacao_especifica}"
+                                        result["detalhes"] = f"RAG SEMANTIC MATCH: {pattern_name} (Score: {rag_score:.2f} - Conf: {conf_tipo:.2f}) - Categoria Original: {cat_rag}"
                                         return self.normalize_result(result)
 
             # Near-Miss: score relevante mas abaixo do threshold — escala para LLM
@@ -1157,7 +1260,8 @@ class CallClassifier:
         # Se der match aqui, sobrescreve qualquer beep
         for pattern_text, pattern_name in self.known_patterns.items():
             if pattern_text in text:
-                result["classificacao"] = "ATENDIMENTO DE PADRÃO CONHECIDO"
+                result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
+                result["padrao_rag"] = pattern_name
                 result["metodo"] = "Heurística"
                 result["origem_conhecida"] = False
                 result["candidato_rag"] = True
@@ -1476,7 +1580,8 @@ class CallClassifier:
                 result["candidato_rag"] = True
             
         elif "PADRÃO CONHECIDO" in cat:
-             result["classificacao"] = "ATENDIMENTO DE PADRÃO CONHECIDO"
+             # Fallback num caso legado
+             result["classificacao"] = "ATENDIMENTO DE MÁQUINA"
              if not is_from_rag:
                  result["metodo"] = "Heurística"
                  result["origem_conhecida"] = False

@@ -5,7 +5,7 @@
 # ==============================================================================
 set -e
 
-echo "🚀 Iniciando Deploy Zero-Click do Classificador v4.2..."
+echo "🚀 Iniciando Deploy Zero-Click do Classificador v4.1..."
 
 # 1. Validação de Pré-requisitos Nativos
 if ! command -v docker &> /dev/null; then
@@ -36,8 +36,8 @@ fi
 
 # Checar se Minikube já está rodando
 if ! minikube status | grep -q "host: Running"; then
-    echo "⚙️  Ligando Turbinas: Subindo Minikube com 7 CPUs e 17GB de RAM..."
-    minikube start --memory=17000 --cpus=10 --disk-size=60g --driver=docker
+    echo "⚙️  Ligando Turbinas: Subindo Minikube com 7 CPUs e 15GB de RAM..."
+    minikube start --memory=15000 --cpus=7 --disk-size=60g --driver=docker
 fi
 
 echo "🔌 Ativando Roteamento (Ingress & Metrics)..."
@@ -48,6 +48,10 @@ minikube addons enable metrics-server
 echo "🔁 Sincronizando src/ → plataforma_api/gpu_worker/src/..."
 rsync -a --checksum src/ plataforma_api/gpu_worker/src/
 echo "   ✅ Código fonte sincronizado."
+
+echo "🧹 Limpando cache do Python (__pycache__) para evitar código velho nas imagens Docker..."
+find . -type d -name "__pycache__" -exec rm -rf {} +
+find . -type f -name "*.pyc" -delete
 
 # 5. Build de Imagens Docker Nativas do Cluster
 echo "🐳 Redirecionando contexto Docker para dentro do Minikube..."
